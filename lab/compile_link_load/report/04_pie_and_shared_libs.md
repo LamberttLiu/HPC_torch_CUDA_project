@@ -44,6 +44,8 @@ printf 'PIE exit status: %s\n' "$?"
 > | 编译 | `.c` → `.o` | `-fPIC`                            | 生成完全位置无关代码（PIC，全局符号通过全局偏移表 GOT 间接寻址，以兼容共享库的符号覆盖与任意地址加载规则），搭配 `-shared` 链接成 `.so`。 |
 > | 链接 | `.o` → ELF    | `-no-pie` / `-pie` / `-shared` | 分别把 `.o` 链接成普通可执行文件、位置无关可执行文件（PIE）、共享库（`.so`）。                                                            |
 
+关于 `-pie` 和 `-pic` 的构建参数选项，参考最后文末的部分。
+
 ## 文件类型
 
 先查看这六个文件的文件类型：
@@ -283,19 +285,20 @@ ELF Header:
 ### 1. Section 与 Segment 的逻辑差异
 
 同一份 ELF 文件的字节，按“拼装（链接）”与“搬进内存（执行）”两种目的划分了两套视图：
+
 - **Section（节）** 面向构建时链接器（`ld`）、按语义细拆；
 - **Segment（段）** 面向操作系统内核与运行时动态链接器（`ld-linux`）、按内存页访问权限打包：
 
 | 对比维度   | Section（节）                              | Segment（段）                               |
 | ------ | --------------------------------------- | ---------------------------------------- |
-| 面向谁    | 编译器、构建时链接器（`ld`）、调试器                    | 操作系统内核加载器、运行时动态链接器（`ld-linux`）          |
+| 面向谁    | 编译器、构建时链接器（`ld`）、调试器                    | 操作系统内核加载器、运行时动态链接器（`ld-linux`）           |
 | 存在阶段   | `.o` 与链接产物都有                            | 只有链接后的产物才有（前面三个 `.o` 程序头数量均为 `0`）        |
 | 划分依据   | 语义和用途（`.text`、`.data`、符号表、重定位表等）        | 内存页访问权限与加载需求（`R`、`R E`、`RW`，按页对齐）        |
 | 对应表与命令 | 节头表（Section Header Table）/ `readelf -S` | 程序头表（Program Header Table）/ `readelf -l` |
 
 之所以必须分成两套视图，是因为链接期和加载期的粒度不同：
 
-- **链接期需要按语义合并**：拼接多个 `.o` 时，链接器必须区分代码、只读数据、已初始化数据和重定位条目，才能把同类内容合并并完成符号修补。
+- **链接期需要按语义合并**：拼接多个 `.o` 时，链接器必须区分**代码**、**只读数据**、**已初始化数据**和**重定位条目**，才能把同类内容合并并完成符号修补。
 - **加载期按内存页批量映射**：在 x86-64 上，操作系统管理虚拟内存和权限保护的最小单位是 `0x1000`（4KB）内存页。内核不关心 `.init`、`.text`、`.fini` 的语义区别，只关心它们是否都是“可读可执行（`R E`）”。链接器把权限相同、位置相邻的多个 Section 打包进同一个 `LOAD` Segment，供内核一次性按页映射并设置 `R`、`R E` 或 `RW` 权限。
 
 读程序头表时，还有两条容易混淆的规律：
@@ -312,7 +315,7 @@ ELF Header:
 > - 之所以叫“程序头”而不直接叫“段头”，是因为表中除了 `LOAD` 这类要映射进内存的段外，还包含 `INTERP`、`GNU_STACK`、`PHDR` 等控制整个程序启动与运行环境的元数据条目。
 > - 对称记忆：**节头表（Section Header Table）** 列出所有 Section；**程序头表（Program Header Table / 段表）** 列出所有 Segment。
 
-### 3. 三类产物的程序头表对照
+### 2. 三类产物的程序头表对照
 
 ```bash
 $ readelf -W -l app-exec
@@ -356,16 +359,37 @@ Program Headers:
 ```
 
 > [!TIP]
-> **`readelf -W -l` 参数含义**
+> **怎么读 `readelf -W -l` 的命令与回显**
 >
-> - `-l`（**小写字母 `l`**，即 `--program-headers` / `--segments`）：显示文件的**程序头表**（Program Headers，描述加载时如何划分 `INTERP`、`LOAD`、`DYNAMIC` 等段）以及底部的**节到段映射**（`Section to Segment mapping`）。注意不要误认成大写 `-I`（`-I` 是显示符号哈希表直方图的 `--histogram`）。
+> `-l`（小写 `l`，即 `--program-headers` / `--segments`，勿与大写 `-I` 混淆）输出分为上下两部分：
+> - **上半部分 `Program Headers:`** 按顺序列出全部程序头条目。由于 ELF 中没有任何字段按索引号引用程序头，这里**不打印 `[Nr]` 序号列**；往上数条目时只数左对齐的 `Type` 行（`INTERP` 下方缩进的 `[Requesting program interpreter: ...]` 是该项的路径附注，不占独立编号）。
+> - **下半部分 `Section to Segment mapping:`** 按 `00`～`12` 的数组下标，逐项列出上方 13 条程序头各自框选了哪些 Section（没有对应 Section 的条目如 `00` 号 `PHDR`、`11` 号 `GNU_STACK` 则显示为空行）。
+>
+> | 字段 | 含义与 `app-exec` 回显示例 |
+> | --- | --- |
+> | `Type` | 段的作用类型。`LOAD` 是内核真正映射进虚拟内存的段；`INTERP` 指定动态链接器路径；`DYNAMIC` 指向 `.dynamic` 节；`PHDR` 描述程序头表自身；`GNU_STACK` 声明栈权限（`RW` 无 `E` 表示栈不可执行）；`GNU_RELRO` 标出重定位完成后需收紧为只读的区间；`NOTE` / `GNU_PROPERTY` / `GNU_EH_FRAME` 记录注记、硬件特性与栈展开索引。 |
+> | `Offset` | 该段在 ELF 文件中的起始字节偏移（如第 2 个 `LOAD` 从文件 `0x001000` 起算）。 |
+> | `VirtAddr` / `PhysAddr` | 该段在进程虚拟内存中的起始地址（Linux 用户态下 `PhysAddr` 与 `VirtAddr` 相同；`ET_EXEC` 为固定绝对地址，`ET_DYN` 为相对基址偏移）。 |
+> | `FileSiz` / `MemSiz` | 该段在文件中占用的字节数与在内存中占用的字节数。除含 `.bss` 的可写 `LOAD` 段会出现 `MemSiz > FileSiz` 外，其余段通常两者相等。 |
+> | `Flg` | 内存页访问权限：`R`（可读）、`W`（可写）、`E`（可执行，节表可执行用 `X`，程序头用 `E`）。 |
+> | `Align` | 对齐粒度。`LOAD` 段按 x86-64 内存页大小 `0x1000`（4 KB）对齐，以便内核按页独立设置访问权限。 |
 
-拿刚看到的 `app-exec` 回显直接对照 `Section to Segment mapping`：
+把 `app-exec` 的上半部分 `Program Headers` 与下半部分 `Section to Segment mapping`（`00`～`12`）合起来，可以分两层看清它的装载布局：
 
-- `03` 号 `LOAD` 段（`R E`）打包了 `.init`、`.text`、`.fini`；
-- `04` 号 `LOAD` 段（`R`）打包了 `.rodata`、`.eh_frame_hdr`、`.eh_frame`；
-- `05` 号 `LOAD` 段（`RW`）打包了 `.init_array`、`.fini_array`、`.dynamic`、`.got`、`.got.plt`、`.data`、`.bss`；
-- `.dynamic` 同时出现在 `05`（可写 `LOAD`）、`06`（`DYNAMIC`）和 `12`（`GNU_RELRO`），印证段视图可以重叠框选同一块文件字节。可写 `LOAD` 段中 `MemSiz > FileSiz` 与 `.bss` 补零的关系留在[第 5 部分](05_from_link_to_load.md)继续观察。
+1. **4 个 `LOAD` 段（`02`～`05`）按页对齐和访问权限切分整份待加载内容**：
+
+| 段下标 | 文件偏移 `Offset` → 虚拟地址 `VirtAddr` | 大小（`FileSiz` / `MemSiz`） | 权限 `Flg` | 打包的 Section 与用途 |
+| --- | --- | --- | --- | --- |
+| `02` | `0x000000` → `0x400000` | `0x4a8` / `0x4a8` | `R` | 文件头及只读启动元数据：`.interp`、`.note*`、`.gnu.hash`、`.dynsym`、`.dynstr`、`.rela.dyn` 等 |
+| `03` | `0x001000` → `0x401000` | `0x169` / `0x169` | `R E` | 全部可执行机器码：`.init`、`.text`、`.fini`（入口 `0x401020` 落在此段内） |
+| `04` | `0x002000` → `0x402000` | `0x0dc` / `0x0dc` | `R` | 只读常量与栈展开表：`.rodata`、`.eh_frame_hdr`、`.eh_frame` |
+| `05` | `0x002e38` → `0x403e38` | `0x1e4` / `0x1f0` | `RW` | 可写表项与全局变量：`.init_array`、`.fini_array`、`.dynamic`、`.got`、`.got.plt`、`.data`、`.bss`（`MemSiz` 多出的 `0xc` 字节即 `.bss` 补零空间，详见[第 5 部分](05_from_link_to_load.md)） |
+
+2. **其余非 `LOAD` 段作为“功能标注窗口”重叠框选已映射字节**：
+   - `.interp`（`0x400318`）既包含在 `02` 号只读 `LOAD` 段里随页映射进内存，又被 `01` 号 `INTERP` 单独标出供内核读取动态链接器路径；
+   - `.dynamic`（`0x403e48`）同时出现在 `05`（可写 `LOAD`，负责装入内存）、`06`（`DYNAMIC`，给 `ld-linux` 指明动态表入口）和 `12`（`GNU_RELRO`，指示 `ld-linux` 在启动期填完 GOT 等重定位后，将 `0x403e38` 起的 `0x1c8` 字节改为只读——注意 `0x403e38 + 0x1c8 = 0x404000` 恰好停在 `.data` 起点之前，保留 `.data` 与 `.bss` 可写）。
+
+再依次查看 `app-pie` 和 `libprovider.so` 的程序头表：
 
 ```bash
 $ readelf -W -l app-pie
@@ -444,30 +468,22 @@ Program Headers:
    10     .init_array .fini_array .dynamic .got .got.plt
 ```
 
-综合编译选项、ELF 头与上面的程序头表，可以从**能否独立启动**、**装载地址如何描述**、**代码寻址与运行时重定位**三个维度，把 `app-exec`、`app-pie` 和 `libprovider.so` 的区别对照如下：
+把三份 `readelf -W -l` 回显与前文 ELF 头合并对照如下：
 
-| 对比维度                     | `app-exec`（普通可执行文件）        | `app-pie`（PIE 可执行文件）                    | `libprovider.so`（共享库）          |
-| ------------------------ | -------------------------- | --------------------------------------- | ------------------------------ |
-| 编译 / 链接选项                | `-fno-pie` / `-no-pie`     | `-fPIE` / `-pie`                        | `-fPIC` / `-shared`            |
-| ELF `Type`（`e_type`）     | `ET_EXEC`                  | `ET_DYN`                                | `ET_DYN`                       |
-| 程序头数量与 `PHDR` / `INTERP` | 13 个，有 `PHDR` 与 `INTERP`   | 13 个，有 `PHDR` 与 `INTERP`                | 11 个，无 `PHDR` 与 `INTERP`       |
-| 首个 `LOAD` 的 `VirtAddr`   | 固定绝对地址 `0x400000`          | 相对偏移 `0x0`                              | 相对偏移 `0x0`                     |
-| 入口地址 `Entry`             | 固定绝对地址 `0x401020`          | 相对偏移 `0x1040`                           | `0x0`（无主程序入口）                  |
-| 代码寻址方式                   | 可直接硬编码绝对地址                 | 相对寻址（如 RIP 相对寻址）+ 必要时 GOT               | 完全位置无关（PIC），全局符号经 GOT/PLT 间接访问 |
-| 装载基址与 ASLR               | 装载地址写死，主程序不随 ASLR 随机化      | 每次启动由内核分配随机基址，支持 ASLR                   | 加载到调用进程的任意可用地址，支持 ASLR         |
-| 启动期动态重定位与区分标记            | 无需按随机基址重定位主程序自身；无 `PIE` 标记 | 需按运行时基址修补指针类重定位；靠 `FLAGS_1: PIE` 与共享库区分 | 需按加载基址与全局符号表做动态重定位；无 `PIE` 标记  |
+| 对比维度 | `app-exec`（普通可执行文件） | `app-pie`（PIE 可执行文件） | `libprovider.so`（共享库） |
+| --- | --- | --- | --- |
+| 编译 / 链接选项 | `-fno-pie` / `-no-pie` | `-fPIE` / `-pie` | `-fPIC` / `-shared` |
+| 程序头数与 `PHDR` / `INTERP` | 13 个；含 `PHDR` 与 `INTERP`（`/lib64/ld-linux-x86-64.so.2`） | 13 个；含 `PHDR` 与 `INTERP`（同左，可独立启动） | 11 个；**无** `PHDR` 与 `INTERP`（只能被加载，不可独立启动） |
+| ELF `Type` 与首个 `LOAD VirtAddr` | `ET_EXEC`；固定绝对地址 `0x400000` | `ET_DYN`；相对基址偏移 `0x0` | `ET_DYN`；相对基址偏移 `0x0` |
+| 入口地址 `Entry` 与装载方式 | 固定绝对地址 `0x401020`（主程序地址写死，不随 ASLR 随机化） | 相对偏移 `0x1040`（实际入口 = 运行时随机基址 + `0x1040`，支持 ASLR） | `0x0`（无主程序入口，加载到调用进程的任意可用基址） |
+| `R E` 代码段节构成与寻址特征 | `.init .text .fini`；允许硬编码绝对地址 | `.init .plt .plt.got .text .fini`；相对寻址 + 必要时 GOT | `.init .plt .plt.got .text .fini`；完全位置无关（PIC），全局符号经 GOT/PLT 间接访问 |
+| 启动期动态重定位与区分标记 | 无需按随机基址重定位主程序自身；无 `PIE` 标记 | 数据段内指针（如 `.init_array`、GOT）需按随机基址重定位；带 `FLAGS_1: PIE` | 需按加载基址与全局符号表做动态重定位；无 `PIE` 标记 |
 
-具体结合上面的回显，可以按三步读懂这三者的差异：
+从表中可以看到，**单靠某一个字段还不足以把三者一次性拆开**，需要两步递进筛选：
+- 先看 `INTERP`（及非零 `Entry`），可以把不能独立启动的 `libprovider.so` 分离出来，但区分不开同为主程序的 `app-exec` 和 `app-pie`；
+- 再看 `e_type` 与首个 `LOAD` 的 `VirtAddr`（固定 `0x400000` vs 相对 `0x0`），可以把固定地址的 `app-exec` 分离出来，但 `app-pie` 与 `libprovider.so` 同为 `ET_DYN` 且都从 `0x0` 起算。
 
-1. **先看 `INTERP` 与 `PHDR`（区分“能否独立启动”）**：
-	- `app-exec` 和 `app-pie` 都有 13 个程序头，并都通过 `INTERP` 指定 `/lib64/ld-linux-x86-64.so.2` 作为启动时的动态链接器；
-	- `libprovider.so` 只有 11 个程序头，既没有 `PHDR` 也没有 `INTERP`，入口为 `0x0`，说明它只能被进程加载而不能独立启动。仅靠 `INTERP` 还区分不开 `app-exec` 和 `app-pie`。
-2. **再看 `Type`、首个 `LOAD` 与 `Entry`（区分“固定地址”还是“相对偏移”）**：
-	- `app-exec` 的 `e_type` 是 `ET_EXEC`，首个 `LOAD` 的 `VirtAddr` 写死为 `0x400000`，入口地址 `0x401020` 就是最终虚拟地址；
-	- `app-pie` 与 `libprovider.so` 的 `e_type` 都是 `ET_DYN`，首个 `LOAD` 的 `VirtAddr` 都从 `0x0` 开始——说明两者都采用位置无关装载，`app-pie` 的入口值 `0x1040` 必须加上运行时的随机装载基址，才得到实际入口地址。
-3. **最后看代码寻址与运行时重定位（实现位置无关的代价与区分依据）**：
-  - 为了让程序在任意基址下都能运行，`app-pie`（`-fPIE`）和 `libprovider.so`（`-fPIC`）在编译期放弃了绝对地址硬编码，改用相对寻址或 GOT 间接寻址（后者为兼容共享库符号覆盖，对全局符号的间接程度更高）；
-  - 同时，数据段中保存指针的条目（如 `.init_array`、GOT 表项）无法在链接期写死，需要在加载时由动态链接器按实际基址做更多重定位修补。这部分重定位条目数量与用于最终区分 `app-pie` 和 `libprovider.so` 的 `FLAGS_1: PIE` 标记，可以在下一节的动态节表中直接看到。
+要在同为 `ET_DYN` 的 `app-pie` 和 `libprovider.so` 之间确认最终的 `PIE` 身份标记（以及表中提到的动态重定位表大小差异），就需要继续看下一节的 **`.dynamic` 动态节**。
 
 ## 动态节（.dynamic）
 
