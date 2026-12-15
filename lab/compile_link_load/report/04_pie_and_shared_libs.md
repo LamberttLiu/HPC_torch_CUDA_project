@@ -1,16 +1,16 @@
 ---
 creat_time: 2026-11-29
-last_edit_time: 2026-12-12
+last_edit_time: 2026-12-15
 description: 用同一组 C 源码构建普通可执行文件、PIE 和共享库，并用 ELF 字段区分三者。
 ---
 # 第 4 部分：普通可执行文件、PIE 与共享库
 
-[第 3 部分](03_link_and_relocation.md)用 `link_main.c` 和 `provider.c` 构建了普通可执行文件 `app-exec`。这一部分用 Linux 上的 GCC 和 GNU Binutils 继续实验，比较三种链接产物的 ELF 字段。
+[第 3 部分](03_link_and_relocation.md)用 `link_main.c` 和 `provider.c` 构建了普通可执行文件 `app-exec`。这一部分继续实验，比较三种链接产物的 ELF 字段。
 
 先对齐本节高频出现的两个缩写：
 
 - **PIC（Position-Independent Code，位置无关代码）**：指令和寻址不依赖固定内存地址，因此被加载到虚拟内存的任意位置都能正常运行，是共享库（`.so`）的基础。
-- **PIE（Position-Independent Executable，位置无关可执行文件）**：把位置无关机制用到**主程序可执行文件**上，让程序每次启动时都能被加载到随机基址（配合地址空间布局随机化 ASLR）；相对地，第 3 部分用 `-fno-pie` / `-no-pie` 构建的 `app-exec` 则是装载地址固定的普通可执行文件。
+- **PIE（Position-Independent Executable，位置无关可执行文件）**：把位置无关机制用到**主程序可执行文件**上，让程序每次启动时都能被加载到随机基址（配合地址空间布局随机化 ASLR）；相对地，[第 3 部分](03_link_and_relocation.md) 用 `-fno-pie` / `-no-pie` 构建的 `app-exec` 则是装载地址固定的普通可执行文件。
 
 ## 显式控制代码生成和链接
 
@@ -62,6 +62,8 @@ libprovider.so: ELF 64-bit LSB shared object, x86-64, version 1 (SYSV), dynamica
 
 ## ELF 头显示
 
+### 1. 普通目标文件 `main.o`（`-fno-pie`）
+
 查看普通编译生成的 `main.o`，确认它由 `link_main.c` 经 `-fno-pie` 编译而来，仍处于没有程序头的 `ET_REL` 状态。
 
 ```mermaid
@@ -92,6 +94,8 @@ ELF Header:
   Number of section headers:         14
   Section header string table index: 13
 ```
+
+### 2. PIE 目标文件 `main.pie.o`（`-fPIE`）
 
 查看为 PIE 编译的 `main.pie.o`，确认它同样只是 `link_main.c` 经 `-fPIE` 编译得到的 `ET_REL` 目标文件，尚未生成程序头。
 
@@ -124,6 +128,8 @@ ELF Header:
   Section header string table index: 14
 ```
 
+### 3. PIC 目标文件 `provider.pic.o`（`-fPIC`）
+
 查看为共享库编译的 `provider.pic.o`，确认它由 `provider.c` 经 `-fPIC` 编译生成，依旧停留在 `ET_REL` 目标文件阶段。
 
 ```mermaid
@@ -154,6 +160,8 @@ ELF Header:
   Number of section headers:         13
   Section header string table index: 12
 ```
+
+### 4. 普通可执行文件 `app-exec`（`-no-pie`）
 
 查看普通可执行文件 `app-exec`，确认两个 `.o` 经 `-no-pie` 链接后已合并为带有固定入口（`0x401020`）的 `ET_EXEC` 可执行文件。
 
@@ -186,6 +194,8 @@ ELF Header:
   Section header string table index: 27
 ```
 
+### 5. 位置无关可执行文件 `app-pie`（`-pie`）
+
 查看位置无关可执行文件 `app-pie`，确认两个 `.o` 经 `-pie` 链接后变成了入口为相对偏移（`0x1040`）的 `ET_DYN` 文件。
 
 ```mermaid
@@ -216,6 +226,8 @@ ELF Header:
   Number of section headers:         29
   Section header string table index: 28
 ```
+
+### 6. 共享库 `libprovider.so`（`-shared`）
 
 查看共享库 `libprovider.so`，确认 `provider.pic.o` 经 `-shared` 链接后成了没有程序入口（`0x0`）的 `ET_DYN` 共享库。
 
@@ -248,6 +260,8 @@ ELF Header:
   Section header string table index: 24
 ```
 
+### 汇总
+
 把上面 6 个文件的 ELF 头关键信息与特征对照汇总如下：
 
 | 文件               | 文件类型         | ELF `Type`（`e_type`） | 入口地址（`Entry`） | 程序头数量 |  节数量 | 核心特征                                                    |
@@ -259,11 +273,14 @@ ELF Header:
 | `app-pie`        | `pie executable` | `DYN`（`ET_DYN`）      | `0x1040`            |       `13` |    `29` | 位置无关可执行文件（PIE），底层 `e_type` 为 `ET_DYN`，入口为相对偏移 |
 | `libprovider.so` | `shared object`  | `DYN`（`ET_DYN`）      | `0x0`               |       `11` |    `25` | 共享库，底层同样是 `ET_DYN`，无固定程序入口                  |
 
-从表里可以看到两条规律：三个 `.o` 的 `Type` 全是 `ET_REL`、程序头数量都是 `0`，说明 `-fno-pie` / `-fPIE` / `-fPIC` 只影响编译时生成的指令与节内容，文件仍停留在目标文件阶段；三个链接产物则都有程序头，但 `app-pie` 和 `libprovider.so` 在 ELF 头里的 `e_type` 都是 `ET_DYN`（`readelf` 括号里的区分提示还要结合其他字段来确认），下面继续查看程序头和动态表来区分它们。
+从表里可以看到两条规律：
+
+- 三个 `.o` 的 `Type` 全是 `ET_REL`、程序头数量都是 `0`，说明 `-fno-pie` / `-fPIE` / `-fPIC` 只影响编译时生成的指令与节内容，文件仍停留在目标文件阶段；
+- 三个链接产物则都有程序头，但 `app-pie` 和 `libprovider.so` 在 ELF 头里的 `e_type` 都是 `ET_DYN`（`readelf` 括号里的区分提示还要结合其他字段来确认），下面继续查看程序头和动态表来区分它们。
 
 ## 程序头表
 
-### Section 与 Segment 的逻辑差异
+### 1. Section 与 Segment 的逻辑差异
 
 同一份 ELF 文件的字节，按“拼装（链接）”与“搬进内存（执行）”两种目的划分了两套视图：
 - **Section（节）** 面向构建时链接器（`ld`）、按语义细拆；
@@ -295,7 +312,7 @@ ELF Header:
 > - 之所以叫“程序头”而不直接叫“段头”，是因为表中除了 `LOAD` 这类要映射进内存的段外，还包含 `INTERP`、`GNU_STACK`、`PHDR` 等控制整个程序启动与运行环境的元数据条目。
 > - 对称记忆：**节头表（Section Header Table）** 列出所有 Section；**程序头表（Program Header Table / 段表）** 列出所有 Segment。
 
-### 三类产物的程序头表对照
+### 3. 三类产物的程序头表对照
 
 ```bash
 $ readelf -W -l app-exec
@@ -555,7 +572,69 @@ Dynamic section at offset 0x2e68 contains 17 entries:
 | `app-pie`        | `-pie`    | `ET_DYN`   | 有        | 有                  | PIE（位置无关可执行文件） |
 | `libprovider.so` | `-shared` | `ET_DYN`   | 无        | 无                  | 共享库            |
 
-读这组文件时，先用 `Type` 区分 `.o` 和链接产物。遇到 `ET_DYN`，再看它有没有 `PIE` 标记，以及有没有为启动指定 `INTERP`。[第 5 部分](05_from_link_to_load.md)再用这个 `libprovider.so` 实验动态链接和进程加载。
-# 参考链接
+读这组文件时，先用 `Type` 区分 `.o` 和链接产物。遇到 `ET_DYN`，再看它有没有 `PIE` 标记，以及有没有为启动指定 `INTERP`。
+
+## PIC 与 PIE 的概念范围与兼容关系
+
+开个题外分析。容易把 `PIC` 和 `PIE` 简单理解为“分别对应动态库和可执行文件、彼此互斥”，但拆开**编译阶段**和**链接阶段**看，两者的真实关系是 **“编译期代码生成单向包含（`PIC ⊃ PIE`），链接期产物形态二选一互斥”**：
+
+```text
+Compile stage (.c -> .o): Code-gen scope is nested (one-way compatible)
++-------------------------------------------------------------------+
+| -fPIC (full PIC: globals via GOT, supports symbol interposition)  |
+|   -> works for BOTH `gcc -shared` (.so) AND `gcc -pie` (PIE)      |
+|                                                                   |
+|   +-----------------------------------------------------------+   |
+|   | -fPIE (main-program PIC: local globals via %rip-relative) |   |
+|   |   -> works ONLY for `gcc -pie`, NOT for `gcc -shared`     |   |
+|   +-----------------------------------------------------------+   |
++-------------------------------------------------------------------+
+
+Link stage (.o -> ELF): Target output is mutually exclusive
+  * gcc -shared  ---> shared library (.so): no INTERP, Entry = 0x0
+  * gcc -pie     ---> PIE executable      : has INTERP, Entry -> _start, FLAGS_1: PIE
+```
+
+结合现代主流 Linux 发行版 GCC 的默认配置，把这组参数的范围、默认行为与兼容关系汇总如下：
+
+| 阶段 | 选项 | 适用目标与 GCC 默认情况 | 全局符号寻址假设 | 能否用于 `gcc -shared`（编 `.so`） | 能否用于 `gcc -pie`（编 PIE） | 彼此关系 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **编译**（`.c → .o`） | `-fPIC` | 面向共享库；**非默认参数**，必须显式指定 | 允许运行时全局符号被外部同名覆盖，经 GOT 间接寻址 | **可以** | **可以**（向下兼容，静态库 `.a` 常统一用 `-fPIC` 编译以便两边复用） | **超集包含子集**（`PIC ⊃ PIE`，同条命令并列时后者覆盖前者） |
+| **编译**（`.c → .o`） | `-fPIE` | 面向主程序；开启 `--enable-default-pie` 的发行版（如本实验 Ubuntu 24.04，见 [第 1 部分](01_obj_from_src_to_elf.md) `gcc -###` 回显）**默认启用** | 假定代码只进主程序，自有全局符号不被共享库覆盖，可直接 `%rip` 相对寻址 | **不行**（重定位类型不满足共享库要求） | **可以** | 受限特化版 PIC |
+| **链接**（`.o → ELF`） | `-shared` vs `-pie` | 默认 PIE 工具链下不加参数默认走 `-pie`；编共享库必须显式传 `-shared` | 决定是否链入 CRT 启动代码、`INTERP` 与 `DF_1_PIE` 标记 | `-shared` 产出 `.so` | `-pie` 产出 PIE 可执行文件 | **产物形态互斥** |
+
+### 执行验证命令
+
+在 Linux 实验目录 `lab/compile_link_load/results/link_test` 下，可直接复用本节前面已生成的 `main.pie.o`、`provider.pie.o` 和 `provider.pic.o` 执行以下四步对照验证（输出到独立文件名，不覆盖后续第 5 部分要用的 `app-pie` 和 `libprovider.so`）：
+
+```bash
+cd lab/compile_link_load/results/link_test
+
+# 1. 核对当前 GCC 是否默认开启 PIE
+gcc -v 2>&1 | grep -o -- '--enable-default-pie'
+
+# 2. 对照 -fPIE 与 -fPIC 目标文件对同一组全局变量（bias / scratch）生成的重定位类型
+readelf -W -r provider.pie.o provider.pic.o
+
+# 3. 正向兼容验证：把 -fPIC 编出的 provider.pic.o 链接进 PIE 主程序
+gcc -pie main.pie.o provider.pic.o -o app-pie-from-pic
+./app-pie-from-pic
+printf 'PIC-into-PIE exit status: %s\n' "$?"
+
+# 4. 反向不兼容验证：把 -fPIE 编出的 provider.pie.o 拿去链接共享库
+gcc -shared provider.pie.o -o libprovider-from-pie.so
+printf 'PIE-into-shared link exit status: %s\n' "$?"
+```
+
+各步对应的观察依据与预期结果：
+
+1. **默认开关核对（命令 1）**：在开启了默认 PIE 的发行版 GCC 上会打印 `--enable-default-pie`，这也是前几部分编固定地址 `app-exec` 时必须显式加 `-fno-pie -no-pie` 的原因；而构建共享库仍须显式加 `-fPIC -shared`。
+2. **重定位字节证据（命令 2）**：核对本地已生成的两份 `.o`，`provider.pie.o`（`-fPIE`）访问 `scratch` 和 `bias` 生成的是 4 条 `R_X86_64_PC32` 直接相对寻址重定位；而 `provider.pic.o`（`-fPIC`）生成的是 4 条 `R_X86_64_REX_GOTPCRELX` 经 GOT 间接寻址重定位。
+3. **`-fPIC` 兼容 `-pie`（命令 3）**：用 `provider.pic.o` 替代 `provider.pie.o` 与 `main.pie.o` 链接成 PIE 可执行文件，预期正常生成 `app-pie-from-pic` 且运行退出码为 `0`。
+4. **`-fPIE` 不能用于 `-shared`（命令 4）**：`provider.pie.o` 中的 `R_X86_64_PC32` 不支持共享库的全局符号覆盖重定位，交给 `gcc -shared` 时链接器预期失败（返回非 `0` 退出码）并提示 `recompile with -fPIC`。
+
+[第 5 部分](05_from_link_to_load.md)再用前文构建好的 `libprovider.so` 实验动态链接和进程加载。
+
+## 参考链接
 
 编译和链接选项可对照 [GCC 代码生成选项](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html)和 [GCC 链接选项](https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html)。
