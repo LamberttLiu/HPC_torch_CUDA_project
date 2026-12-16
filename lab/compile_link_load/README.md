@@ -15,7 +15,7 @@
 
 ## 主线概要
 
-本系列从一个 C 程序出发，最后回到 Ascend C Hello World。各篇入口见[专题目录](../README.md)。
+本系列从一个 C 程序出发，最后回到 Ascend C Hello World。
 
 ```mermaid
 flowchart TD
