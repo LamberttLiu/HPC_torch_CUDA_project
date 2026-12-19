@@ -1,5 +1,6 @@
 ---
 experiment_time: 2026-11-21
+last_edit_time: 2026-12-20
 description: 云端 NPU 环境中 Hello World 的配置、编译、链接、运行及产物检查步骤。
 ---
 # Hello World 程序的云端 NPU 构建
@@ -309,14 +310,6 @@ Section Headers:
   [19] .symtab           SYMTAB          0000000000000000 004cf8 000690 18     21  42  8
 ```
 
-> [!TIP]
-> `readelf -W -S <文件>`显示 ELF 节表：`-S` 列出各节的元数据，`-W` 使用宽输出以避免长行折行。表头各列含义如下：
->
-> - `Nr`：节编号；`Name`：节名；`Type`：节类型，如 `PROGBITS`、`SYMTAB`、`RELA`。
-> - `Address`：节的虚拟地址；对于尚未链接的 `.o`，通常为 `0`。`Off`：节在文件中的起始偏移；`Size`：节占用的字节数。
-> - `ES`：每个表项的大小；`Flg`：节属性标志，常见的 `A` 表示可分配到内存，`W` 表示可写，`X` 表示可执行。
-> - `Lk`：链接字段，通常指向相关节的编号；`Inf`：依节类型而定的附加信息；`Al`：对齐要求，以字节为单位。
-
 先用节表目录定位文件里的几块关键内容。
 
 - 第 1 节 `.text` 的 `Flg` 有 `X`，说明这个节的内容可执行。
@@ -340,15 +333,6 @@ readelf -W -s -C "$obj" | grep -E '(^ *Num:| (main|hello_world|fatbinData(Ptr|Le
     57: 00000000000003bc   660 FUNC    GLOBAL DEFAULT    1 main
 ```
 
-> [!TIP]
-> **`readelf -W -s -C <文件>` 查看 ELF 符号表。**`-s` 列出符号，`-W` 使用宽格式，`-C` 把 C++ 修饰后的符号名还原成易读的形式。后面的 `grep` 只保留表头和本次关注的符号。
->
-> - `Num` 是符号自己在符号表里的编号，`Name` 是它的名字。
-> - `Value` 对这里列出的已定义符号表示从**所在节开头数**多少字节，按十六进制显示。`Size` 是符号表记录的大小，按十进制字节数显示。大小为 `0` 也可能表示未记录大小。注意这里是节内偏移，不是文件开始的偏移。
-> - `Type` 是符号类型。`FUNC` 表示函数，`OBJECT` 表示数据对象，`NOTYPE` 表示未指定类型。
-> - `Bind` 表示链接时这个名字的作用范围。`LOCAL` 限于当前目标文件，`GLOBAL` 可以参与跨文件链接。`Vis` 是符号的可见性，`DEFAULT` 表示采用默认规则。
-> - `Ndx` 是符号所在节的编号。数字值直接对应上面节表的 `Nr`。例如，`fatbinData` 的 `Num` 是 2，`Ndx` 是 3，所以要查节表第 3 项 `.aicore_binary`。多个符号可以落在同一个节里，因此可以有相同的 `Ndx`。若看到 `UND`，则表示符号尚未定义，对应不到某个实际的节。
-
 `main` 和 `hello_world` 的 `Ndx` 都是 1，对应外层 AArch64 ELF 的 `.text`。结合源码中 `main()` 在 Host 执行，可以把这个节里的两个函数符号都认作 Host 侧代码。
 
 按同样的读法，`fatbinData` 的 `Ndx=3`、`Value=0`，正好落在 `.aicore_binary` 开头。另外两个数据符号 `fatbinDataPtr`、`fatbinDataLength` 位于第 5 节 `.data`，节内偏移分别是 `0x8` 和 `0x10`，中间的 8Bytes 刚好存放的是 `fatbinDataPtr` 的内容。`fatbinDataPtr` 指到哪里，要看链接器将来会给它填什么。用 `readelf -W -r` 查看重定位条目，再用 `readelf -W -x .data` 查看长度字段的原始字节。
@@ -357,17 +341,6 @@ readelf -W -s -C "$obj" | grep -E '(^ *Num:| (main|hello_world|fatbinData(Ptr|Le
 readelf -W -r "$obj" | sed -n '/Relocation section .*rela.data/,/^$/p; /Relocation section .*rela__aicore_rel_rec/,/^$/p; /Relocation section .*rela.init_array/,/^$/p'
 readelf -W -x .data "$obj"
 ```
-
-> [!TIP]
-> **`readelf -W -r <文件>` 查看重定位记录。**
-> - `Offset` 表示要修改的位置，在这份 `.o` 中从被修改的节开头算起。
-> - `Info` 编码了符号编号和重定位类型，`Type` 显示具体的计算和写入规则。
-> - `Symbol's Value` 是符号表里记录的值，最后一列显示引用的符号和附加量。例如，`.rela.data` 中的 `Offset=0x8` 对应 `fatbinDataPtr` 所在的 `.data+0x8`，末尾的 `.aicore_binary + 0` 表示要写入 `.aicore_binary` 开头的地址。
-> ****
-> **`readelf -W -x .data <文件>` 用十六进制显示 `.data` 节的原始字节。** 
-> - 在本次回显中，左边的 `0x00000010` 表示这一行从 `.data+0x10` 开始。
-> - 中间的 `f01b0000 00000000` 是按文件顺序显示的 8 个字节，按小端序读成整数就是 `0x1bf0`（7152），也就是 `fatbinDataLength`。
-> - 最右边是这些字节的字符预览，点号表示不可打印的字符。
 
 重定位回显摘录如下，每组保留节名和对应条目。
 
