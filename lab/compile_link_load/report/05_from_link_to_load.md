@@ -1,6 +1,6 @@
 ---
 creat_time: 2026-12-06
-last_edit_time: 2026-12-16
+last_edit_time: 2026-12-19
 description: 对比静态并入的 app-pie 与动态链接的 app-shared，按启动时间线追踪共享库加载、运行时符号绑定与 .bss 补零。
 ---
 # 第 5 部分：从链接到运行
@@ -54,7 +54,7 @@ gcc -pie main.pie.o -L. -lprovider -Wl,-rpath,'$ORIGIN' -o app-shared
 
 ## 2. 启动谁来接管：程序头表（`readelf -W -l`）
 
-敲下 `./app-shared` 时，Linux 内核并不去解析 `.dynamic`，更不会帮你搜索 `.so`。内核只看**程序头表**完成两件事：按页把 `app-shared` 映进内存，然后把控制权交给指定的动态链接器。
+敲下 `./app-shared` 时，Linux 内核并不去解析 `.dynamic`，更不会搜索 `.so`。内核只看**程序头表**完成两件事：按页把 `app-shared` 映进内存，然后把控制权交给指定的动态链接器。
 
 ```bash
 $ readelf -W -l app-shared
@@ -141,7 +141,7 @@ Dynamic section at offset 0x2da8 contains 29 entries:
 | `PLTRELSZ` / `PLTREL` / `JMPREL` | 无 | `24 (bytes)` / `RELA` / `0x658` | 新增 1 条（24 B）留到运行时解析的函数重定位入口 |
 | `STRSZ` / `RELACOUNT` | `136 B` / `4` | `168 B` / `3` | 字符串表多存库名与路径；主程序自身相对重定位少 1 条 |
 
-主线结论：静态链接器在 `app-shared` 的 `.dynamic` 里只写下了**“要找谁（`libprovider.so`）、去哪找（`$ORIGIN`）、有 1 条 PLT 函数重定位（`0x658`）”**。
+主线结论：静态链接器在 `app-shared` 的 `.dynamic` 里只写下了 **“要找谁（`libprovider.so`）、去哪找（`$ORIGIN`）、有 1 条 PLT 函数重定位（`0x658`）”**。
 
 > [!NOTE]
 > **延伸细节：`BIND_NOW` 与地址交叉印证**
@@ -184,6 +184,7 @@ Symbol table '.dynsym' contains 8 entries:
 
 > [!TIP]
 > **为什么这里看 `--dyn-syms`（`.dynsym`）而不是 `-s`（`.symtab`）？**
+> 
 > 用 `readelf -W -s app-shared libprovider.so` 可以看到两份文件还有完整的 `.symtab`（分别为 38 条和 28 条，含 `app-shared` 的 `main`、`bias_ptr @ 0x4010` 以及 `libprovider.so` 的 `LOCAL` 函数 `update_scratch`）。但 `.symtab` 不加载进内存，运行时动态链接器只读取随 `LOAD` 段映射进来的 `.dynsym`（各仅 8 条）。
 
 ### 4.2 剩余动态重定位：对照 `app-pie` 与 `app-shared`
@@ -319,16 +320,16 @@ Program Headers:
 
 两张表合起来只说明一件事：
 - **文件里不占字节**：`[20] .bss`（`NOBITS`，`Size = 0x0c`）与后面的 `[21] .comment` 共用文件偏移 `0x300c`，磁盘里没写这 12 字节。
-- **加载段末尾自动补零**：`03` 号可写 `LOAD` 段从文件读入 `FileSiz = 0x1b4` 字节（正好到 `.data` 末尾：`0x2e58 + 0x1b4 = 0x300c`），但向内存申请 `MemSiz = 0x1c0` 字节；加载器把末尾多出的 **`0x1c0 - 0x1b4 = 0x0c`（12 字节）**统一清零，正好覆盖 `.bss`（含 `0x4010` 的 `scratch` 及对齐填充）。
+- **加载段末尾自动补零**：`03` 号可写 `LOAD` 段从文件读入 `FileSiz = 0x1b4` 字节（正好到 `.data` 末尾：`0x2e58 + 0x1b4 = 0x300c`），但向内存申请 `MemSiz = 0x1c0` 字节；加载器把末尾多出的 **`0x1c0 - 0x1b4 = 0x0c`（12 字节）** 统一清零，正好覆盖 `.bss`（含 `0x4010` 的 `scratch` 及对齐填充）。
 
 ## 小结：静态链接（03）vs 动态链接（05）
 
-| 对比维度 | 静态并入（03 `app-exec` / 04 `app-pie`） | 动态链接（05 `app-shared` + `libprovider.so`） |
-| --- | --- | --- |
-| `provider` 代码去向 | 构建期直接合并进主程序 | 保留在独立 `.so`，主程序只记 `NEEDED` 与 `RUNPATH` |
-| `bias` / `add_bias` 何时定址 | 静态链接期全部算完（或仅剩自身基址相对重定位） | 留为 `.dynsym` 的 `UND` 与 `.rela.dyn`/`.rela.plt` 空位，运行前才定址 |
-| 谁来完成最终修补 | 构建期静态链接器 `ld` | 运行期动态链接器 `/lib64/ld-linux-x86-64.so.2` |
-| `.bss` 清零机制 | 加载器按可写 `PT_LOAD` 的 `MemSiz - FileSiz` 补零 | 相同（本节在 `libprovider.so` 的 `03` 号 `LOAD` 段实测验证：`0x1c0 - 0x1b4 = 0x0c`） |
+| 对比维度                     | 静态并入（03 `app-exec` / 04 `app-pie`）       | 动态链接（05 `app-shared` + `libprovider.so`）                              |
+| ------------------------ | ---------------------------------------- | --------------------------------------------------------------------- |
+| `provider` 代码去向          | 构建期直接合并进主程序                              | 保留在独立 `.so`，主程序只记 `NEEDED` 与 `RUNPATH`                                |
+| `bias` / `add_bias` 何时定址 | 静态链接期全部算完（或仅剩自身基址相对重定位）                  | 留为 `.dynsym` 的 `UND` 与 `.rela.dyn`/`.rela.plt` 空位，运行前才定址              |
+| 谁来完成最终修补                 | 构建期静态链接器 `ld`                            | 运行期动态链接器 `/lib64/ld-linux-x86-64.so.2`                                |
+| `.bss` 清零机制              | 加载器按可写 `PT_LOAD` 的 `MemSiz - FileSiz` 补零 | 相同（本节在 `libprovider.so` 的 `03` 号 `LOAD` 段实测验证：`0x1c0 - 0x1b4 = 0x0c`） |
 
 完成这组 C 产物的动态加载验证后，[第 6 部分](06_back_to_ascend_c_hello_world.md)把同一套方法放回 Ascend C Hello World 的 NPU 构建产物上复盘。
 
