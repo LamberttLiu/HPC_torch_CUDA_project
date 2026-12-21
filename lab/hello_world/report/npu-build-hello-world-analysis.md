@@ -225,6 +225,13 @@ File: lab/hello_world/results/npu-build/build/demo
 
 对两个文件分别执行 `nm -C`，摘出程序入口、发射和加载相关的符号以及 `fatbinData` 一组数据符号。
 
+> [!NOTE]
+> `nm` 用于列出目标文件、库或可执行文件中的符号表。
+> 
+> `-C`（`--demangle`）会把 C++ 修饰名还原为可读名称。输出每行依次是符号地址、类型字母和符号名。
+> 
+> 其中 `U` 表示未定义符号（需链接或运行时解析），`T`/`t` 表示全局/局部代码段符号，`d` 表示局部已初始化数据符号。这里先用 `nm -C` 快速对比链接前后符号的解析状态，后续定位节号（`Ndx`）、大小和重定位时再配合 `readelf`。
+
 ```bash
 nm -C lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o
 ```
@@ -309,9 +316,9 @@ There are 22 section headers, starting at offset 0x57b8:
   [ 3] .aicore_binary    PROGBITS        0000000000000000 000700 001bf0 00  WA  0   0 256
   [ 5] .data             PROGBITS        0000000000000000 002300 000018 00  WA  0   0  8
   [ 6] .rela.data        RELA            0000000000000000 004b68 000018 18   I 19   5  8
-  [13] __aicore_rel_binary PROGBITS        0000000000000000 002698 001591 00   A  0   0  8
+  [13] __aicore_rel_binary PROGBITS      0000000000000000 002698 001591 00   A  0   0  8
   [14] __aicore_rel_rec  PROGBITS        0000000000000000 003c30 000018 00 WAo  0   0  8
-  [15] .rela__aicore_rel_rec RELA            0000000000000000 004cc8 000018 18   I 19  14  8
+  [15] .rela__aicore_rel_rec RELA        0000000000000000 004cc8 000018 18   I 19  14  8
   [16] .init_array       INIT_ARRAY      0000000000000000 003c48 000008 00  WA  0   0  8
   [17] .rela.init_array  RELA            0000000000000000 004ce0 000018 18   I 19  16  8
   [19] .symtab           SYMTAB          0000000000000000 004cf8 000690 18     21  42  8
@@ -321,7 +328,7 @@ There are 34 section headers, starting at offset 0x5c5c8:
   [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
   [ 1] .interp           PROGBITS        00000000000002a8 0002a8 00001b 00   A  0   0  1
   [ 8] .rela.dyn         RELA            00000000000035d0 0035d0 001a40 18   A  3   0  8
-  [11] __aicore_rel_binary PROGBITS        0000000000008ef8 008ef8 001591 00   A  0   0  8
+  [11] __aicore_rel_binary PROGBITS      0000000000008ef8 008ef8 001591 00   A  0   0  8
   [15] .text             PROGBITS        0000000000027250 017250 01aab4 00  AX  0   0 16
   [20] .init_array       INIT_ARRAY      0000000000052328 032328 000018 00  WA  0   0  8
   [22] .dynamic          DYNAMIC         0000000000052b40 032b40 000250 10  WA  7   0  8
@@ -331,7 +338,7 @@ There are 34 section headers, starting at offset 0x5c5c8:
   [31] .symtab           SYMTAB          0000000000000000 034ec0 008c88 18     33 313  8
 ```
 
-先对照节名中带 `binary` 的两项。链接后，`.aicore_binary` 的文件偏移从 `0x700` 移到 `0x32f00`，大小保持 `0x1bf0`（7152 字节）。`__aicore_rel_binary` 从 `0x2698` 移到 `0x8ef8`，大小保持 `0x1591`（5521 字节）。`fatbinData` 对应哪一个？
+先对照节名中带 `binary` 的两项。链接后，`.aicore_binary` 的文件偏移从 `0x700` 移到 `0x32f00`，大小保持 `0x1bf0`（7152 字节）不变。`__aicore_rel_binary` 从 `0x2698` 移到 `0x8ef8`，大小保持 `0x1591`（5521 字节）不变。那么问题来了，`fatbinData` 对应哪一个？
 
 ### 5.2 在目标文件中定位指针和长度
 
@@ -468,6 +475,7 @@ Hex dump of section '.aicore_binary':
 按节表的 `Off` 和 `Size` 提取两份 `.aicore_binary`，再逐字节比较。长度、比较结果和摘要保存在 `$record/compare.log`。
 
 ```bash
+# 切换转存新的二进制
 $ dd if="$obj" of="$record/obj.bin" bs=1 skip=$((0x700)) count=$((0x1bf0)) status=none
 $ dd if="$demo" of="$record/demo.bin" bs=1 skip=$((0x32f00)) count=$((0x1bf0)) status=none
 $ wc -c "$record/obj.bin" "$record/demo.bin"
