@@ -1,6 +1,6 @@
 # 编译、链接与装载
 
-本**支撑性技术专题**从一个小型 Linux C 程序出发，追踪源码怎样变成 ELF 目标文件，多个目标文件怎样链接，以及可执行文件和共享库怎样装入进程。最后把同一套分析方法用到 Ascend C Hello World，查看 Host 可执行文件和内嵌的 Device 数据。
+这是 AI Kernel 101 的基础支撑专题，共五部分。实验从一个小型 Linux C 程序出发，追踪源码怎样变成 ELF 目标文件、多个目标文件怎样链接，以及可执行文件和共享库怎样装入进程。
 
 ## 实验顺序
 
@@ -9,13 +9,10 @@
 3. [链接与重定位](report/03_link_and_relocation.md) · 追踪跨文件的函数调用和变量引用，看链接器如何修补它们。
 4. [普通可执行文件、PIE 与共享库](report/04_pie_and_shared_libs.md) · 对照构建选项和 ELF 字段，辨认三类产物。
 5. [从链接到运行](report/05_from_link_to_load.md) · 用程序头理解节与加载段的关系，再核对动态库依赖和运行时符号绑定。
-6. [回到 Ascend C Hello World](report/06_back_to_ascend_c_hello_world.md) · 从毕昇的构建命令追到 `hello_world.cpp.o` 和 `demo`，沿重定位定位内嵌设备数据。
 
 示例源码在 `src/`，本地实验产物放在 `results/`。普通 C 实验使用 Linux、GCC 和 GNU Binutils。读反汇编时可查阅 [x86-64 汇编速查](report/appendix_x86_64_asm.md)。
 
 ## 主线概要
-
-本系列从一个 C 程序出发，最后回到 Ascend C Hello World。
 
 ```mermaid
 flowchart TD
@@ -29,7 +26,6 @@ flowchart TD
     E -->|"对照 LOAD 段"| H["05 从链接到运行"]
     F -->|"观察主程序装载"| H
     G -->|"追踪库搜索与符号绑定"| H
-    H -->|"复用 ELF 分析方法"| I["06 回到 Ascend C Hello World"]
-    I --> J["核对 Host ELF 类型与动态依赖"]
-    I --> K["沿重定位找到内嵌的 .aicore_binary"]
 ```
+
+项目中的应用实例见 [Ascend C Hello World 的 NPU 构建与产物分析](../hello_world/report/npu-build-hello-world-analysis.md)。

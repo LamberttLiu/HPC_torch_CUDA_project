@@ -1,13 +1,13 @@
 ---
 creat_time: 2026-12-06
-last_edit_time: 2026-12-19
+last_edit_time: 2026-12-21
 description: 对比静态并入的 app-pie 与动态链接的 app-shared，按启动时间线追踪共享库加载、运行时符号绑定与 .bss 补零。
 ---
 # 第 5 部分：从链接到运行
 
 在 [第 3 部分](03_link_and_relocation.md) 里，链接器在构建时就把 `provider.o` 合并进了主程序，把 `bias` 和 `add_bias` 的地址填死；在 [第 4 部分](04_pie_and_shared_libs.md) 里，我们用同一组源码编出了 `app-pie` 和共享库 `libprovider.so`。本次换一种链接方式：构建 **`app-shared`**，不把 `libprovider.so` 合并进来，而是让它在**程序启动时动态加载**。核心只看一件事——构建期留在可执行文件里的“欠条”，在运行时到底是怎么一步步被兑现的。
 
-本部分命令在 Linux 上执行。用同一套方法回看 Ascend C Hello World 产物的复盘已单独整理为 [第 6 部分](06_back_to_ascend_c_hello_world.md)。
+本部分命令在 Linux 上执行。
 
 ## 先看全局：从 `./app-shared` 到进入 `main()`
 
@@ -331,7 +331,7 @@ Program Headers:
 | 谁来完成最终修补                 | 构建期静态链接器 `ld`                            | 运行期动态链接器 `/lib64/ld-linux-x86-64.so.2`                                |
 | `.bss` 清零机制              | 加载器按可写 `PT_LOAD` 的 `MemSiz - FileSiz` 补零 | 相同（本节在 `libprovider.so` 的 `03` 号 `LOAD` 段实测验证：`0x1c0 - 0x1b4 = 0x0c`） |
 
-完成这组 C 产物的动态加载验证后，[第 6 部分](06_back_to_ascend_c_hello_world.md)把同一套方法放回 Ascend C Hello World 的 NPU 构建产物上复盘。
+至此，[编译、链接与装载](../README.md)专题完结。用这些方法检查毕昇生成的 Host 和 Device 产物，见 [Ascend C Hello World 的 NPU 构建与产物分析](../../hello_world/report/npu-build-hello-world-analysis.md)。
 
 ## 参考链接
 
