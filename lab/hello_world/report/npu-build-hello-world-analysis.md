@@ -1,15 +1,23 @@
 ---
 experiment_time: 2026-11-21
-last_edit_time: 2026-12-20
-description: 云端 NPU 环境中 Hello World 的配置、编译、链接、运行及产物检查步骤。
+last_edit_time: 2026-12-21
+description: 记录 Ascend C Hello World 的云端 NPU 构建与运行，追踪 Host ELF 中的指针、长度和内嵌的 Device ELF。
 ---
-# Hello World 程序的云端 NPU 构建
+# Ascend C Hello World 的 NPU 构建与产物分析
 
-## 0. 开始前的位置和文件
+同一份 `hello_world.cpp` 里，Host 通过 `hello_world<<<8, 0, stream>>>()` 发射内核，Device 侧的 `hello_world()` 打印 Block 编号。毕昇把两侧代码放在了哪里？链接成 `demo` 后，Host 怎样找到内嵌的 Device ELF？
+
+本文沿用[编译、链接与装载](../../compile_link_load/README.md)的分析方法。第 1–5 节保留云端 NPU 实验现场，第 6–9 节按问题对照构建记录和本地静态复查，第 10 节打开内层 ELF。
+
+## 0. 实验环境与证据来源
 
 本次实验在云端 NPU 环境中运行，仓库根目录为 `/mnt/workspace/ai-kernel-101`。使用 [hello_world.cpp](../src/hello_world.cpp)、[CMakeLists.txt](../src/CMakeLists.txt) 和 [npu-build.sh](../npu-build.sh)。查询到主机架构为 `aarch64`。CANN 环境脚本路径为 `/home/developer/Ascend/cann/set_env.sh`。
 
 脚本将日志和构建产物保存到 `lab/hello_world/results/npu-build`。
+
+云端实验日期为 2026-11-21。配置与构建日志中的路径分别标出 CANN 9.1.0 和 CMake 3.20.5。编译目标为 `dav-2201`，现有记录未注明实际 NPU 型号。
+
+2026-12-19 在本地 WSL2（x86_64，GNU readelf 2.42）从仓库根目录读取云端产物副本，2026-12-21 复查内层 ELF。两次本地检查都没有重新构建或运行 `demo`。下文将本地回显标为“本地复查”，长输出注明摘录范围。
 
 ## 1. 启动脚本，创建记录目录
 
@@ -31,11 +39,7 @@ cmake -S "$PWD/lab/hello_world/src" \
   2>&1 | tee "$PWD/lab/hello_world/results/npu-build/configure.log"
 ```
 
-- `-S` 是源码目录；
-- `-B` 是这次新建的构建目录；
-- 两个 `-D` 参数分别明确选择 NPU 模式和 `dav-2201`。
-
-标准输出和错误输出同时显示在终端并保存到 `configure.log`：
+本次指定 `CMAKE_ASC_RUN_MODE=npu` 和 `CMAKE_ASC_ARCHITECTURES=dav-2201`。标准输出和错误输出同时显示在终端并保存到 `configure.log`。
 
 ```
 -- System processer: aarch64
@@ -46,8 +50,6 @@ cmake -S "$PWD/lab/hello_world/src" \
 -- Generating done
 -- Build files have been written to: /mnt/workspace/ai-kernel-101/lab/hello_world/results/npu-build/build
 ```
-
-`Build files have been written to` 确认 CMake 已在 `build/` 生成构建文件。
 
 ## 3. 编译与链接
 
@@ -74,6 +76,7 @@ cmake --build "$PWD/lab/hello_world/results/npu-build/build" \
 ```
 
 编译调用以 `.cpp` 为输入生成 `.o`，链接调用以 `.o` 为输入生成 `demo`。结尾的 `[100%] Built target demo` 表示目标构建完成。
+
 `build/CMakeFiles/demo.dir/flags.make` 保存编译选项，同目录下的 `link.txt` 保存链接命令，`hello_world.cpp.o.d` 保存编译依赖。
 
 ## 4. 运行 `demo` 并核对回显
@@ -104,6 +107,42 @@ cmake --build "$PWD/lab/hello_world/results/npu-build/build" \
 [HOST][OK] aclrtResetDevice: ret=0
 [HOST][OK] aclFinalize: ret=0
 ```
+
+### 本地复查 · 脚本保存的 `run.log`
+
+从仓库根目录设置后文共用的变量。`$record` 保存原始构建日志和产物。12 月 19 日新建的复查目录现已移至 `lab/hello_world/results/ascend_c_20261219`，下方 `out` 采用迁移后的位置。复跑时另取空目录，避免覆盖已保存的记录。命令省略保存回显的 `tee` 和重定向。
+
+```bash
+export LC_ALL=C
+record=lab/hello_world/results/npu-build
+build="$record/build"
+obj="$build/CMakeFiles/demo.dir/hello_world.cpp.o"
+demo="$build/demo"
+out=lab/hello_world/results/ascend_c_20261219
+mkdir "$out"
+```
+
+```bash
+$ cat "$record/run.log"
+[HOST][OK] aclInit: ret=0
+[HOST][OK] aclrtSetDevice: ret=0
+[HOST][OK] aclrtCreateStream: ret=0
+[HOST] Kernel launch call returned; waiting for Stream completion.
+[HOST][OK] aclrtSynchronizeStream: ret=0
+[HOST][OK] aclrtDestroyStream: ret=0
+[AIV Block 0/8] [Block (0/8)]: Hello World!!!
+[AIV Block 1/8] [Block (1/8)]: Hello World!!!
+[AIV Block 2/8] [Block (2/8)]: Hello World!!!
+[AIV Block 3/8] [Block (3/8)]: Hello World!!!
+[AIV Block 4/8] [Block (4/8)]: Hello World!!!
+[AIV Block 5/8] [Block (5/8)]: Hello World!!!
+[AIV Block 6/8] [Block (6/8)]: Hello World!!!
+[AIV Block 7/8] [Block (7/8)]: Hello World!!!
+[HOST][OK] aclrtResetDevice: ret=0
+[HOST][OK] aclFinalize: ret=0
+```
+
+这份日志中，Host 侧的 `aclrtSynchronizeStream` 返回 0，Block 0 到 7 各输出一次。手工运行时先看到 Block 4 到 7，再看到 0 到 3。两份输出都不能用来推断各 Block 的实际调度顺序。
 
 ## 5. 执行后检查文件目录
 
@@ -138,11 +177,11 @@ lab/hello_world/
 └── report/
 ```
 
-# 对构建产物的进一步深入分析
+## 6. 从构建规则核对两次毕昇调用
 
-## 1. 先看构建规则中的两次毕昇调用
+### 6.1 编译 `hello_world.cpp`
 
-先打开 `CMakeFiles/demo.dir/build.make` 编译文件，找到生成 `hello_world.cpp.o` 的规则。冒号右边列出了 `flags.make`、源文件 `hello_world.cpp` 和 CMake 用于依赖跟踪的 `compiler_depend.ts`。
+在 `build/CMakeFiles/demo.dir/build.make` 中，生成 `hello_world.cpp.o` 的规则依赖 `flags.make`、源文件和 `compiler_depend.ts`。
 
 ```make
 CMakeFiles/demo.dir/hello_world.cpp.o: CMakeFiles/demo.dir/flags.make
@@ -152,10 +191,7 @@ CMakeFiles/demo.dir/hello_world.cpp.o: CMakeFiles/demo.dir/compiler_depend.ts
 	 /home/developer/Ascend/cann-9.1.0/bin/bisheng $(ASC_DEFINES) $(ASC_INCLUDES)  -std=c++17 $(ASC_FLAGS) -MD -MT CMakeFiles/demo.dir/hello_world.cpp.o -MF CMakeFiles/demo.dir/hello_world.cpp.o.d -o CMakeFiles/demo.dir/hello_world.cpp.o -c --asc-aicore-lang /mnt/workspace/ai-kernel-101/lab/hello_world/src/hello_world.cpp
 ```
 
-> [!Tip]
-> 在 Make 规则中，冒号左边是 **目标**（target），右边是 **依赖** （dependency）。
-
-缩进的第一行用于显示构建进度，第二行调用毕昇编译器，以末尾的 `hello_world.cpp` 为输入，其中用 `-c` 编译并通过 `-o` 指定输出 `hello_world.cpp.o`。同一次调用还通过 `-MD` 生成依赖清单，`-MF` 指定写入 `hello_world.cpp.o.d`，`-MT` 指定清单里的目标名。进度行把目标称为 `ASC object`。源文件虽然以 `.cpp` 结尾，但 `CMakeLists.txt` 用下面这行将它交给 ASC 编译规则。对应的毕昇命令带有 `--asc-aicore-lang`，并用 `-std=c++17` 指定 C++ 标准。
+`build.log` 把这一步称为 `Building ASC object`。下面这行 `CMakeLists.txt` 将 `.cpp` 交给 ASC 编译规则，毕昇命令带有 `--asc-aicore-lang` 和 `-std=c++17`。同一次调用还通过 `-MD`、`-MF` 和 `-MT` 为 `hello_world.cpp.o` 生成依赖清单 `hello_world.cpp.o.d`。
 
 ```cmake
 set_source_files_properties(hello_world.cpp PROPERTIES LANGUAGE ASC)
@@ -173,6 +209,8 @@ ASC_FLAGS =  --npu-arch=dav-2201 --npu-arch=dav-2201
 
 本次 `ASC_DEFINES` 和 `ASC_INCLUDES` 为空，`ASC_FLAGS` 则含有两个相同的 `--npu-arch=dav-2201`。Make 展开这个变量后，两项都出现在实际编译命令里，与 `build.log` 的回显一致。
 
+### 6.2 链接 `demo`
+
 生成的 `.o` 接下来被谁使用？继续在 `build.make` 里查找 `demo` 的规则，可以看到它依赖刚才的目标文件，并通过 `cmake_link_script` 执行 `link.txt`。
 
 ```make
@@ -188,11 +226,52 @@ demo: CMakeFiles/demo.dir/link.txt
 /home/developer/Ascend/cann-9.1.0/bin/bisheng --npu-arch=dav-2201 CMakeFiles/demo.dir/hello_world.cpp.o -o demo
 ```
 
-这条命令直接以第一次调用生成的 `hello_world.cpp.o` 为输入，用 `-o demo` 指定链接产物。
+### 6.3 用日志核对生成顺序
 
-## 2. 检查 `.o` 和 `demo` 是什么文件
+`configure.log` 末尾给出了上述构建规则所在的目录。
 
-上一节从构建规则看到，毕昇生成 `hello_world.cpp.o` 后，再把它链接成 `demo`。这两个产物分别是什么类型？先用 `file` 并排查看。
+```text
+-- Configuring done
+-- Generating done
+-- Build files have been written to: /mnt/workspace/ai-kernel-101/lab/hello_world/results/npu-build/build
+```
+
+再按行号查看 `build.log` 中从编译到链接的记录。
+
+```bash
+nl -ba lab/hello_world/results/npu-build/build.log | sed -n '11,17p'
+```
+
+回显摘录如下，保留原行号，略去第 16 行的 Make 退出目录提示。
+
+```text
+    11  [ 50%] Building ASC object CMakeFiles/demo.dir/hello_world.cpp.o
+    12  /home/developer/Ascend/cann-9.1.0/bin/bisheng    -std=c++17 --npu-arch=dav-2201 --npu-arch=dav-2201 -MD -MT CMakeFiles/demo.dir/hello_world.cpp.o -MF CMakeFiles/demo.dir/hello_world.cpp.o.d -o CMakeFiles/demo.dir/hello_world.cpp.o -c --asc-aicore-lang /mnt/workspace/ai-kernel-101/lab/hello_world/src/hello_world.cpp
+    13  [100%] Linking ASC executable demo
+    14  /opt/buildtools/cmake-3.20.5-linux-aarch64/bin/cmake -E cmake_link_script CMakeFiles/demo.dir/link.txt --verbose=1
+    15   /home/developer/Ascend/cann-9.1.0/bin/bisheng  --npu-arch=dav-2201 CMakeFiles/demo.dir/hello_world.cpp.o -o demo
+    17  [100%] Built target demo
+```
+
+第 12 行把源码编译为 `hello_world.cpp.o`，第 14–15 行通过 `link.txt` 将这个目标文件链接为 `demo`，第 17 行报告构建完成。日志只展示了两次毕昇调用，内部子命令及中间产物仍待检查。
+
+<details>
+<summary>本地复查 · 对照 build.log 和 link.txt 中的毕昇命令</summary>
+
+```bash
+$ grep '/bin/bisheng ' "$record/build.log"
+/home/developer/Ascend/cann-9.1.0/bin/bisheng    -std=c++17 --npu-arch=dav-2201 --npu-arch=dav-2201 -MD -MT CMakeFiles/demo.dir/hello_world.cpp.o -MF CMakeFiles/demo.dir/hello_world.cpp.o.d -o CMakeFiles/demo.dir/hello_world.cpp.o -c --asc-aicore-lang /mnt/workspace/ai-kernel-101/lab/hello_world/src/hello_world.cpp
+ /home/developer/Ascend/cann-9.1.0/bin/bisheng  --npu-arch=dav-2201 CMakeFiles/demo.dir/hello_world.cpp.o -o demo
+
+$ cat "$build/CMakeFiles/demo.dir/link.txt"
+ /home/developer/Ascend/cann-9.1.0/bin/bisheng  --npu-arch=dav-2201 CMakeFiles/demo.dir/hello_world.cpp.o -o demo
+```
+
+第二条调用与 `link.txt` 一致。命令中的相对路径以云端的 `build/` 为起点。
+
+</details>
+
+## 7. Host 侧的 `demo` 为什么显示为 shared object？
 
 ```bash
 file lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o lab/hello_world/results/npu-build/build/demo
@@ -226,14 +305,7 @@ File: lab/hello_world/results/npu-build/build/demo
   Machine:                           AArch64
 ```
 
-- `.o` 的 `Type` 是 `REL (Relocatable file)`，对应 ELF 规范中的 `ET_REL`，和 `file` 的回显 `relocatable` 一致。
-- `demo` 的 `Type` 是 `DYN (Position-Independent Executable file)`。其中 `DYN` 对应 ELF 头中的 `ET_DYN`，这种类型也用于共享库，因而本次 `file` 给出的 `shared object` 标签也反映了这个类型。
-
-> [!TIP]
-> - `readelf -h <文件>`读取 ELF 头，显示 `Class`、`Data`、`Type`、`Machine` 等基本信息，可用于确认文件位数、字节序、类型和目标架构。
-> - `REL (Relocatable file)`（`ET_REL`）通常是编译生成的 `.o` 目标文件，需要经过链接才能生成可执行文件（bin）或共享库 (.so) 。`DYN`（`ET_DYN`）表示动态对象类型，既用于共享库，也用于 PIE 可执行文件；此处 `demo` 的 `DYN` 由 PIE 标志进一步识别为位置无关可执行文件。
-
-要看 `readelf` 为什么进一步标出位置无关可执行文件（PIE），需要再检查 `demo` 动态段中的 `FLAGS_1`。[ELF 类型定义](https://refspecs.linuxfoundation.org/elf/gabi4+/ch4.eheader.html)
+两份文件的外层架构都是 AArch64。`hello_world.cpp.o` 是 `REL`，`demo` 是 `DYN`。现场 `file` 给出了 `shared object`，而 `readelf` 显示 `Position-Independent Executable file`。直接查 `demo` 的 `FLAGS_1`。
 
 ```bash
 LC_ALL=C readelf -W -d lab/hello_world/results/npu-build/build/demo | grep -F '(FLAGS_1)'
@@ -243,27 +315,41 @@ LC_ALL=C readelf -W -d lab/hello_world/results/npu-build/build/demo | grep -F '(
  0x000000006ffffffb (FLAGS_1)            Flags: PIE
 ```
 
-`Flags: PIE` 表示动态段的 `DT_FLAGS_1` 设置了 `DF_1_PIE`。这就解释了两条回显如何对应起来：`DYN` 是 ELF 头里的类型，`PIE` 是动态段里进一步标明的用途。到这里确认了两个产物的外层 ELF 类型。[glibc 标志定义](https://github.com/bminor/glibc/blob/master/elf/elf.h)
+`DT_FLAGS_1` 设置了 `DF_1_PIE`，确认本次运行的 `demo` 是 PIE。
 
-> [!TIP]
-> `readelf -W -d <文件>`以宽格式显示动态段条目：`-d` 用于查看动态链接信息，`-W` 避免长行被折行。检查其中的 `FLAGS_1` 可以看到相关标志，例如 `PIE`。
-> `FLAGS_1` 是 ELF 动态段中的 `DT_FLAGS_1` 条目，用位标志记录动态链接相关属性；其中 `DF_1_PIE`（`readelf` 显示为 `PIE`）表示该可执行文件被标记为位置无关可执行文件。
+<details>
+<summary>本地复查 · 两个外层 ELF 的文件头与入口地址</summary>
 
-## 3. 看`.o`目标文件的符号和节区
+先看文件头。以下从 `$out/headers.log` 摘出文件名、位宽、字节序、类型、架构和入口地址。
+
+```bash
+$ readelf -h "$obj" "$demo"
+File: lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Type:                              REL (Relocatable file)
+  Machine:                           AArch64
+  Entry point address:               0x0
+
+File: lab/hello_world/results/npu-build/build/demo
+  Class:                             ELF64
+  Data:                              2's complement, little endian
+  Type:                              DYN (Position-Independent Executable file)
+  Machine:                           AArch64
+  Entry point address:               0x27250
+```
+
+</details>
+
+## 8. Host 如何引用内嵌的 Device ELF？
+
+### 8.1 在 `hello_world.cpp.o` 中找到三个数据符号
 
 同一份源码里既有 Device 侧入口 `__global__ __vector__ void hello_world()`，也有 Host 侧的 `main()` 和 `hello_world<<<8, 0, stream>>>()` 发射调用。两侧内容在 `.o` 中留下了哪些线索？先用 `nm -C` 看符号。
 
 ```bash
 nm -C lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o
 ```
-
-> [!TIP]
-> `nm` 用于列出目标文件中的符号及其地址、类型等信息；大写选项 `-C` 会将 C++ 修饰后的符号名反修饰成更易读的形式。
-> 输出通常按“符号值（通常是该符号在所属节区内的偏移量）、类型字符、符号名”排列；`U` 这类未定义符号没有符号值。
->
-> - `U`：未定义符号，表示当前目标文件引用了该符号，通常由后续链接提供定义。
-> - `T` / `t`：代码区（text）中的符号；大写 `T` 表示全局符号，小写 `t` 表示局部符号。
-> - `d`：已初始化数据区中的局部符号；对应的大写 `D` 表示全局符号。
 
 `nm -C` 的输出摘录如下：
 
@@ -284,7 +370,7 @@ nm -C lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cp
 00000000000003bc T main
 ```
 
-`main` 和 `hello_world` 都标为 `T`，表示它们是外层 AArch64 对象中的全局代码符号。`BishengLaunchKernelWithHostArgs` 等标为 `t`，是局部代码符号。`aclInit` 等标为 `U`，是留给链接处理的未定义引用。回显里还出现了 `fatbinData`、`fatbinDataPtr` 和 `fatbinDataLength` 三个数据符号。它们对应的设备数据在文件哪里？接着用 `readelf -W -S` 查看节名、文件偏移和大小。
+外层对象同时出现了 `hello_world`、`BishengLaunchKernelWithHostArgs` 和未定义的 `aclrtBinaryLoadFromData` 等符号。先追踪 `fatbinData`、`fatbinDataPtr`、`fatbinDataLength`，看它们与哪一段字节有关。
 
 ```bash
 readelf -W -S lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o
@@ -310,13 +396,7 @@ Section Headers:
   [19] .symtab           SYMTAB          0000000000000000 004cf8 000690 18     21  42  8
 ```
 
-先用节表目录定位文件里的几块关键内容。
-
-- 第 1 节 `.text` 的 `Flg` 有 `X`，说明这个节的内容可执行。
-- 第 3 节 `.aicore_binary` 的 `Off` 是 `0x700`，`Size` 是 `0x1bf0`。从 `.o` 文件开头跳过 `0x700` 字节，再连续读取 `0x1bf0` 字节（7152 字节），取到的就是这个节的全部内容。
-- 第 13 节 `__aicore_rel_binary` 也按同样的方法读取。从文件偏移 `0x2698` 开始，连续读取 `0x1591` 字节（5521 字节）。
-
-这两个节都是 `PROGBITS`，从上面给出的范围里存着实际的字节。也就是说，毕昇编译器生成 `.o` 时，这两块内容就已经写进文件了。节名里的 `aicore` 提供了 Device 侧的线索。要进一步看这些字节如何与 Host 侧的 `fatbinData`、`fatbinDataPtr` 和 `fatbinDataLength` 对应，先用 `readelf -W -s -C` 查看符号表中的 `Ndx`（所在节编号）。
+`.o` 中有两处值得对照。第 3 节 `.aicore_binary` 从文件偏移 `0x700` 开始，长 `0x1bf0`（7152 字节）。第 13 节 `__aicore_rel_binary` 从 `0x2698` 开始，长 `0x1591`（5521 字节）。两节均为 `PROGBITS`，在编译产生的目标文件中就已有内容。
 
 ```bash
 obj=lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o
@@ -333,9 +413,17 @@ readelf -W -s -C "$obj" | grep -E '(^ *Num:| (main|hello_world|fatbinData(Ptr|Le
     57: 00000000000003bc   660 FUNC    GLOBAL DEFAULT    1 main
 ```
 
-`main` 和 `hello_world` 的 `Ndx` 都是 1，对应外层 AArch64 ELF 的 `.text`。结合源码中 `main()` 在 Host 执行，可以把这个节里的两个函数符号都认作 Host 侧代码。
+`main` 和 `hello_world` 都落在外层 AArch64 的第 1 节 `.text`。其中 `hello_world` 占 64 字节。三个数据符号则分布在两个节中。
 
-按同样的读法，`fatbinData` 的 `Ndx=3`、`Value=0`，正好落在 `.aicore_binary` 开头。另外两个数据符号 `fatbinDataPtr`、`fatbinDataLength` 位于第 5 节 `.data`，节内偏移分别是 `0x8` 和 `0x10`，中间的 8Bytes 刚好存放的是 `fatbinDataPtr` 的内容。`fatbinDataPtr` 指到哪里，要看链接器将来会给它填什么。用 `readelf -W -r` 查看重定位条目，再用 `readelf -W -x .data` 查看长度字段的原始字节。
+| 符号 | 所在节 | 文件偏移 |
+| --- | --- | --- |
+| `fatbinData` | 3 · `.aicore_binary` | `0x700 + 0 = 0x700` |
+| `fatbinDataPtr` | 5 · `.data` | `0x2300 + 0x8 = 0x2308` |
+| `fatbinDataLength` | 5 · `.data` | `0x2300 + 0x10 = 0x2310` |
+
+### 8.2 指针和长度分别写在哪里？
+
+`.rela.data` 的 `Inf=5`，对应 `.data`。检查有没有一条重定位恰好修改 `fatbinDataPtr` 所在的 `.data+0x8`。
 
 ```bash
 readelf -W -r "$obj" | sed -n '/Relocation section .*rela.data/,/^$/p; /Relocation section .*rela__aicore_rel_rec/,/^$/p; /Relocation section .*rela.init_array/,/^$/p'
@@ -361,15 +449,27 @@ Relocation section '.rela.init_array' at offset 0x4ce0 contains 1 entry:
   0x00000010 f01b0000 00000000                   ........
 ```
 
-`.rela.data` 的第一列 `0x8` 是要填写的 `.data` 节内位置，恰好对应 `fatbinDataPtr`，而行末的 `.aicore_binary + 0` 是它要指向的位置。再看紧随其后的长度字段，`f0 1b 00 00 00 00 00 00` 按小端序读为 `0x1bf0`，和 `.aicore_binary` 的节大小一致。这样就把设备数据的起点和长度都对上了。
+`.rela.data` 的唯一一条记录恰好命中 `fatbinDataPtr`，目标为 `.aicore_binary + 0`。另外两条记录给出了不同的引用关系。`__aicore_rel_rec` 在节内 `0x8` 处引用 `__aicore_rel_binary` 开头。`.init_array` 的第一个条目引用 `.text+0x668`，与符号表里 `cceModuleCtor` 的位置一致。
 
-另外两条也可以按“在哪里填写、填向哪里”来读。`__aicore_rel_rec` 在节内 `0x8` 处引用 `__aicore_rel_binary` 开头。`.init_array` 的第一个条目引用 `.text+0x668`，与符号表里 `cceModuleCtor` 的位置一致。
+**本地复查**补全了指针位置的原始字节。以下从 `$out/relocations.log` 摘出 `.rela.data`，并显示 `$out/data.log` 中的整个 `.data`。
 
-到这里可以确认，链接前的 `.o` 已经把 Host 代码和设备数据放在不同的节里。下一节用 `demo` 的节表继续追踪这两块设备数据，比较链接前后的位置、大小和内容。
+```bash
+$ readelf -W -r "$obj"
+Relocation section '.rela.data' at offset 0x4b68 contains 1 entry:
+    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend
+0000000000000008  0000000f00000101 R_AARCH64_ABS64        0000000000000000 .aicore_binary + 0
 
-## 4. 看最终文件 `demo` 的节、动态依赖及设备数据开头
+$ readelf -W -x .data "$obj"
+Hex dump of section '.data':
+ NOTE: This section has relocations against it, but these have NOT been applied to this dump.
+  0x00000000 01000000 00000000 00000000 00000000 ................
+  0x00000010 f01b0000 00000000                   ........
+```
 
-第 3 节在 `.o` 里找到了 `.aicore_binary` 和 `__aicore_rel_binary`。链接成 `demo` 后，这两个节还在吗？先用同一条 `readelf -W -S` 命令检查最终文件。
+- **指针**在第一行后 8 字节。`readelf` 提示尚未应用重定位。`Offset=0x8` 正好落在 `fatbinDataPtr` 上，`R_AARCH64_ABS64` 要在这里写入 `.aicore_binary + 0` 的地址。`Info` 的高 32 位是 `0x0f`，对应符号表编号 15 的节符号 `.aicore_binary`，与编号 2 的 `fatbinData` 同址。
+- **长度**在第二行。按小端序读取 `f0 1b 00 00 00 00 00 00` 得到 `0x1bf0`，即 7152 字节，正好等于 `.aicore_binary` 的 `Size`。
+
+### 8.3 链接后，两个节分别落在哪个加载段？
 
 ```bash
 readelf -W -S lab/hello_world/results/npu-build/build/demo
@@ -390,6 +490,87 @@ There are 34 section headers, starting at offset 0x5c5c8:
 ```
 
 两节都保留了原来的大小，但在文件中的位置变了。对照 `Off` 列，`.aicore_binary` 从 `0x700` 移到 `0x32f00`，大小仍是 `0x1bf0`。`__aicore_rel_binary` 从 `0x2698` 移到 `0x8ef8`，大小仍是 `0x1591`。`demo` 的节表里也能看到 `__aicore_rel_rec`。
+
+<details>
+<summary>本地复查 · 并排核对两份节表和目标文件符号表</summary>
+
+以下从 `$out/sections.log` 摘出代码、数据和相关重定位节，从 `$out/symbols.log` 摘出 `main`、`hello_world`、三个数据符号及相关节符号。
+
+```bash
+$ readelf -W -S "$obj" "$demo"
+File: lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o
+  [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
+  [ 1] .text             PROGBITS        0000000000000000 000040 000674 00  AX  0   0  4
+  [ 3] .aicore_binary    PROGBITS        0000000000000000 000700 001bf0 00  WA  0   0 256
+  [ 5] .data             PROGBITS        0000000000000000 002300 000018 00  WA  0   0  8
+  [ 6] .rela.data        RELA            0000000000000000 004b68 000018 18   I 19   5  8
+  [19] .symtab           SYMTAB          0000000000000000 004cf8 000690 18     21  42  8
+
+File: lab/hello_world/results/npu-build/build/demo
+  [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
+  [ 8] .rela.dyn         RELA            00000000000035d0 0035d0 001a40 18   A  3   0  8
+  [15] .text             PROGBITS        0000000000027250 017250 01aab4 00  AX  0   0 16
+  [24] .data             PROGBITS        0000000000062e30 032e30 000030 00  WA  0   0  8
+  [26] .aicore_binary    PROGBITS        0000000000062f00 032f00 001bf0 00  WA  0   0 256
+  [31] .symtab           SYMTAB          0000000000000000 034ec0 008c88 18     33 313  8
+
+$ readelf -W -s -C "$obj"
+   Num:    Value          Size Type    Bind   Vis      Ndx Name
+     2: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT    3 fatbinData
+     5: 0000000000000008     8 OBJECT  LOCAL  DEFAULT    5 fatbinDataPtr
+     6: 0000000000000010     8 OBJECT  LOCAL  DEFAULT    5 fatbinDataLength
+    15: 0000000000000000     0 SECTION LOCAL  DEFAULT    3 .aicore_binary
+    16: 0000000000000000     0 SECTION LOCAL  DEFAULT    5 .data
+    56: 000000000000037c    64 FUNC    GLOBAL DEFAULT    1 hello_world
+    57: 00000000000003bc   660 FUNC    GLOBAL DEFAULT    1 main
+```
+
+</details>
+
+**本地复查**从 `$out/segments.log` 摘出解释器、四个 `LOAD` 及对应的节映射。
+
+```bash
+$ readelf -W -l "$demo"
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  INTERP         0x0002a8 0x00000000000002a8 0x00000000000002a8 0x00001b 0x00001b R   0x1
+      [Requesting program interpreter: /lib/ld-linux-aarch64.so.1]
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x017244 0x017244 R   0x10000
+  LOAD           0x017250 0x0000000000027250 0x0000000000027250 0x01b0d0 0x01b0d0 R E 0x10000
+  LOAD           0x032320 0x0000000000052320 0x0000000000052320 0x000b10 0x000b10 RW  0x10000
+  LOAD           0x032e30 0x0000000000062e30 0x0000000000062e30 0x001fd8 0x002728 RW  0x10000
+ Section to Segment mapping:
+  Segment Sections...
+   01     .interp
+   02     .interp .note.ABI-tag .dynsym .gnu.version .gnu.version_r .gnu.hash .dynstr .rela.dyn .rela.plt .rodata __aicore_rel_binary .gcc_except_table .eh_frame_hdr .eh_frame
+   03     .text .init .fini .plt
+   04     .fini_array .init_array .data.rel.ro .dynamic .got
+   05     .data .tm_clone_table .aicore_binary __aicore_rel_rec .got.plt .bss
+```
+
+`INTERP` 指定 `/lib/ld-linux-aarch64.so.1`。`__aicore_rel_binary` 落在只读的 02 段，`.aicore_binary` 和 `.data` 同在可读写的 05 段。用 05 段的 `Offset` 和 `VirtAddr` 换算，`0x32e30 + (0x62f00 - 0x62e30) = 0x32f00`，与 `.aicore_binary` 的文件偏移一致。
+
+### 8.4 链接成 PIE 后，谁来填入地址？
+
+**本地复查**在 `demo` 里继续查指向 `.aicore_binary` 起点 `0x62f00` 的记录。以下从 `$out/demo-relocations.log` 摘出匹配的动态重定位，再对照完整的 `.data`。
+
+```bash
+$ readelf -W -r "$demo"
+Relocation section '.rela.dyn' at offset 0x35d0 contains 280 entries:
+    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend
+0000000000062e48  0000000000000403 R_AARCH64_RELATIVE                        62f00
+
+$ readelf -W -x .data "$demo"
+Hex dump of section '.data':
+  0x00062e30 00000000 00000000 00000000 00000000 ................
+  0x00062e40 01000000 00000000 00000000 00000000 ................
+  0x00062e50 f01b0000 00000000 00000000 00000000 ................
+```
+
+`demo` 的 `.data` 从虚拟地址 `0x62e30` 开始。`0x62e48` 对应的 8 字节仍为零，`0x62e50` 处仍是长度 `0x1bf0`。`.rela.dyn` 在 `0x62e48` 处有一条 `R_AARCH64_RELATIVE`，加数正好等于第 26 节的地址 `0x62f00`。
+
+按这条记录推导，设装载偏移为 `B`，动态链接器应在 `B + 0x62e48` 写入 `B + 0x62f00`，指向 `.aicore_binary` 的起点。本次没有读取运行中进程的内存。
+
+### 8.5 链接前后的内容是否一致？
 
 大小相同之后，还要看内容。先用 `readelf -x` 对照两份产物的 `.aicore_binary` 开头。
 
@@ -423,9 +604,52 @@ Hex dump of section '.aicore_binary':
 __aicore_rel_binary  0a958af6ce008216813ea5e6be330e94a06dadc301184dd9e78625a9e1a3e944
 ```
 
-结合偏移和摘要可以看出，这次链接把两块设备数据放到了 `demo` 的新位置，同时保留了它们的字节内容。`.aicore_binary` 以 ELF 头开头，和外层 AArch64 Host 代码所在的 `.text` 分列两节。
+<details>
+<summary>本地复查 · 两份 .aicore_binary 的起始字节</summary>
 
-设备数据的位置和内容对照完了，再回到 Host 侧。第 3 节中有些调用在 `.o` 里标为 `U`。链接成 `demo` 后，这些符号是否已有定义？用 `nm -C` 再查一次。
+```bash
+$ readelf -W -x .aicore_binary "$obj" | head -n 8
+Hex dump of section '.aicore_binary':
+  0x00000000 7f454c46 02010100 00000000 00000000 .ELF............
+  0x00000010 02002910 01000000 00000000 00000000 ..).............
+  0x00000020 40000000 00000000 70180000 00000000 @.......p.......
+  0x00000030 00009400 40003800 03004000 0e000c00 ....@.8...@.....
+  0x00000040 01000000 05000000 e8000000 00000000 ................
+  0x00000050 00000000 00000000 00000000 00000000 ................
+
+$ readelf -W -x .aicore_binary "$demo" | head -n 8
+Hex dump of section '.aicore_binary':
+  0x00062f00 7f454c46 02010100 00000000 00000000 .ELF............
+  0x00062f10 02002910 01000000 00000000 00000000 ..).............
+  0x00062f20 40000000 00000000 70180000 00000000 @.......p.......
+  0x00062f30 00009400 40003800 03004000 0e000c00 ....@.8...@.....
+  0x00062f40 01000000 05000000 e8000000 00000000 ................
+  0x00062f50 00000000 00000000 00000000 00000000 ................
+```
+
+</details>
+
+**本地复查**按节表的 `Off` 和 `Size` 提取两份 `.aicore_binary`，再逐字节比较。以下保留 12 月 19 日 `compare.log` 中的原始路径。两份文件和日志现均在第 4 节的 `$out` 下。
+
+```bash
+$ dd if="$obj" of="$out/obj.bin" bs=1 skip=$((0x700)) count=$((0x1bf0)) status=none
+$ dd if="$demo" of="$out/demo.bin" bs=1 skip=$((0x32f00)) count=$((0x1bf0)) status=none
+$ wc -c "$out/obj.bin" "$out/demo.bin"
+ 7152 lab/compile_link_load/results/ascend_c_20261219/obj.bin
+ 7152 lab/compile_link_load/results/ascend_c_20261219/demo.bin
+14304 total
+$ cmp "$out/obj.bin" "$out/demo.bin" && echo "cmp: identical"
+cmp: identical
+$ sha256sum "$out/obj.bin" "$out/demo.bin"
+e0dd748b8847886b3cd13457b38753e32e2f5a6cb432520fa40dd8a34fa9a559  lab/compile_link_load/results/ascend_c_20261219/obj.bin
+e0dd748b8847886b3cd13457b38753e32e2f5a6cb432520fa40dd8a34fa9a559  lab/compile_link_load/results/ascend_c_20261219/demo.bin
+```
+
+`cmp` 成功后才执行 `echo`。两份文件都是 7152 字节，内容相同，摘要与此前记录一致。`demo` 中对应的文件区间是 `[0x32f00, 0x34af0)`。`__aicore_rel_binary` 的对照依据是上面的整节摘要。
+
+## 9. 哪些 Host 符号在链接后仍需解析？
+
+重新检查 `demo` 中的符号。以下 `nm` 和 `readelf` 回显只摘出相关条目。
 
 ```bash
 nm -C lab/hello_world/results/npu-build/build/demo
@@ -461,41 +685,91 @@ Dynamic section at offset 0x32b40 contains 37 entries:
  0x000000000000001b (INIT_ARRAYSZ)       24 (bytes)
 ```
 
-`NEEDED` 列出了 `demo` 的直接动态库依赖。这里既有 CANN 的 `libascendcl.so`、`libruntime.so`，也有 Host 侧的 `libc.so.6`、`libstdc++.so.6`。这些库为运行时解析外部引用提供依赖。`FLAGS_1` 中的 `PIE` 也与第 2 节核对的结果相同。
-
-到这里，已经从产物看到链接后的两种变化：设备数据在最终 ELF 里换了位置，Host 侧的一些符号已有定义，另一些仍由动态链接处理。下一节回到构建日志，把这些变化对应到毕昇的两次调用。
-
-## 5. 构建日志与阶段判断
-
-前面从产物看到，`.o` 已经包含 Host 代码和设备数据，链接后的 `demo` 也保留了这两块设备数据。现在回到日志，按生成顺序把这些观察和构建命令对应起来。`configure.log` 的末尾记录了配置完成、生成规则以及规则的写入位置。
-
-```text
--- Configuring done
--- Generating done
--- Build files have been written to: /mnt/workspace/ai-kernel-101/lab/hello_world/results/npu-build/build
-```
-
-这就是第 1 节查看的 `build.make`、`flags.make` 和 `link.txt` 所在的构建目录。规则生成后，实际执行了哪些命令？给 `build.log` 加上行号，查看编译到链接的这段日志。
+**本地复查**从 `$out/dynamic.log` 摘出全部 `NEEDED` 和 `FLAGS_1`。
 
 ```bash
-nl -ba lab/hello_world/results/npu-build/build.log | sed -n '11,17p'
+$ readelf -W -d "$demo"
+Dynamic section at offset 0x32b40 contains 37 entries:
+  Tag        Type                         Name/Value
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [ld-linux-aarch64.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libascendcl.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libruntime.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [liberror_manager.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libprofapi.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libunified_dlog.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libmmpa.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libascend_dump.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc_sec.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libstdc++.so.6]
+ 0x000000006ffffffb (FLAGS_1)            Flags: PIE
 ```
 
-回显摘录如下，保留原行号，略去第 16 行的 Make 退出目录提示。
+毕昇链接命令只显式列出了 `hello_world.cpp.o`，`demo` 却声明了 12 项直接依赖，包含 `libascendcl.so`、`libruntime.so`、`libc.so.6` 和 `libstdc++.so.6`。这些记录还不能确定运行时每个符号最终绑定到哪个库、哪个地址。
+
+## 10. 打开内层 ELF，区分两侧的 `hello_world`
+
+2026-12-21 在本地对第 8.5 节提取的 `obj.bin` 继续执行 `readelf`。两份提取结果已逐字节比对一致，这里只检查其中一份。完整回显在 `$out/inner-header.log`、`$out/inner-sections.log` 和 `$out/inner-symbols.log`。下面摘出文件类型、架构、代码和数据节、内核元数据及函数符号。
+
+```bash
+$ readelf -h "$out/obj.bin"
+  Class:                             ELF64
+  Type:                              EXEC (Executable file)
+  Machine:                           <unknown>: 0x1029
+  Entry point address:               0x0
+
+$ readelf -W -S "$out/obj.bin"
+There are 14 section headers, starting at offset 0x1870:
+  [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
+  [ 1] .text             PROGBITS        0000000000000000 0000e8 000870 00  AX  0   0  4
+  [ 2] .rodata           PROGBITS        0000000000000870 000958 000043 01 AMS  0   0  8
+  [ 3] .data             PROGBITS        0000000000001000 0010e8 000008 00  WA  0   0 256
+  [ 5] .ascend.meta      NOTE            0000000000000000 001100 000028 00      0   0  4
+  [ 8] __CCE_KernelArgSize NOTE            0000000000000000 0011e0 000004 00      0   0  4
+  [ 9] __CCE_KernelMetaData NOTE            0000000000000000 0011e4 000004 00      0   0  4
+  [10] .ascend.meta._Z11hello_worldv NOTE            0000000000000000 0011e8 000018 00      0   0  4
+
+$ readelf -W -s -C "$out/obj.bin"
+   Num:    Value          Size Type    Bind   Vis      Ndx Name
+    37: 0000000000000000  2160 FUNC    GLOBAL DEFAULT    1 hello_world()
+```
+
+GNU readelf 2.42 将内层文件识别为 `EXEC`，对 `Machine` 只给出 `<unknown>: 0x1029`。编译目标 `dav-2201` 来自构建命令。内层的 `.ascend.meta._Z11hello_worldv` 和 `hello_world()` 则把这份 ELF 与源码中的内核联系起来。
+
+| 在哪份 ELF 中查符号 | 函数 | 所在节 | 函数大小 |
+| --- | --- | --- | --- |
+| 外层 `hello_world.cpp.o` | `hello_world` | 外层 `.text + 0x37c` | 64 字节 |
+| 内层 `obj.bin` | `hello_world()` | 内层 `.text + 0` | 2160 字节 |
+
+内层 `.text` 的大小是 `0x870`，恰好等于 `hello_world()` 的 2160 字节。内层还有自己的 `.rodata`、`.data` 和元数据。Host 侧的 `fatbinDataPtr` 指向整个内层 ELF 的起点，`fatbinDataLength` 记录的是整份 ELF 的 7152 字节。
+
+由此还能定位内核代码在 `demo` 中的文件偏移。内层 `.text` 从 `obj.bin` 的 `0xe8` 开始，所以它在 `demo` 中从 `0x32f00 + 0xe8 = 0x32fe8` 开始。
+
+## 11. 结论与复查入口
+
+毕昇第一次调用生成的 `.o` 已包含 Host 代码和内嵌的 Device ELF。第二次调用生成 AArch64 PIE，改变了 `.aicore_binary` 的位置，保留了全部字节。指针和长度位于外层 `.data`，动态重定位记录给出了装载时应填入的地址。
+
+云端运行记录确认 8 个 Block 都打印了 Hello World。要确定内嵌 ELF 何时注册、何时加载，还需追踪 Host 侧读取指针和长度的代码，并核对运行时调用记录。
 
 ```text
-    11  [ 50%] Building ASC object CMakeFiles/demo.dir/hello_world.cpp.o
-    12  /home/developer/Ascend/cann-9.1.0/bin/bisheng    -std=c++17 --npu-arch=dav-2201 --npu-arch=dav-2201 -MD -MT CMakeFiles/demo.dir/hello_world.cpp.o -MF CMakeFiles/demo.dir/hello_world.cpp.o.d -o CMakeFiles/demo.dir/hello_world.cpp.o -c --asc-aicore-lang /mnt/workspace/ai-kernel-101/lab/hello_world/src/hello_world.cpp
-    13  [100%] Linking ASC executable demo
-    14  /opt/buildtools/cmake-3.20.5-linux-aarch64/bin/cmake -E cmake_link_script CMakeFiles/demo.dir/link.txt --verbose=1
-    15   /home/developer/Ascend/cann-9.1.0/bin/bisheng  --npu-arch=dav-2201 CMakeFiles/demo.dir/hello_world.cpp.o -o demo
-    17  [100%] Built target demo
+lab/hello_world/results/
+├── npu-build/                  云端脚本生成，本地保留副本
+│   ├── configure.log、build.log、run.log
+│   └── build/                  含 demo、hello_world.cpp.o 和构建规则
+└── ascend_c_20261219/          本地静态复查
+    ├── obj.bin、demo.bin       分别从 .o 和 demo 提取的 .aicore_binary
+    ├── compare.log             逐字节比较与 SHA-256
+    ├── run.log                 云端脚本日志的副本
+    ├── inner-*.log             12 月 21 日补查的内层 ELF 回显
+    └── 其他 *.log              12 月 19 日的外层 ELF 与构建记录复查
 ```
 
-先看第 11、12 行。第一条毕昇命令读取 `hello_world.cpp`，用 `-c` 编译到 `-o` 指定的 `hello_world.cpp.o`，同时按 `-MF` 指定的路径写出 `.o.d`。这就是第 2 节里 `file` 识别为可重定位 ELF 的那个文件。第 3 节又在这个文件中找到了 Host 的 `.text` 和设备相关的节，因此到第一次调用结束时，Host 代码和设备数据已经同在一个目标文件里。
+`results/` 仅保存在本地。复跑需要先取得这次构建产物或在 NPU 环境重新构建。换用其他产物时，按实际节表更新 `dd` 的偏移和长度。
 
-接着看第 13–17 行。CMake 执行 `link.txt`，第二条毕昇命令把前一步的 `.o` 作为输入，用 `-o demo` 指定输出，随后 Make 报告构建完成。第 4 节对照的节表和摘要对应的就是这一步前后的两个文件。这次链接调整了两块设备数据的文件偏移，保留了它们的字节内容。
+## 参考资料
 
-构建日志记录到了两次毕昇调用这一层。按 C/C++ 的阶段划分，第一次调用涵盖从预处理到生成目标文件的过程。至于预处理、编译和汇编各自如何执行，需要查看毕昇的内部子命令或中间产物。
-
-因此，从日志和产物可以确认，这次构建先从源码生成包含 Host 代码和设备数据的 `.o`，再链接出 `demo`。第一部分的运行记录进一步确认，`demo` 在云端 NPU 环境运行后输出了 8 个 AIV Block 的 Hello World。
+- [ELF 类型定义](https://refspecs.linuxfoundation.org/elf/gabi4+/ch4.eheader.html)
+- [glibc 标志定义](https://github.com/bminor/glibc/blob/master/elf/elf.h)
+- [ELF gABI 程序头与加载段](https://gabi.xinuos.com/elf/08-pheader.html)
+- [GNU readelf 手册](https://sourceware.org/binutils/docs/binutils/readelf.html)
