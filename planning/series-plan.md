@@ -51,11 +51,11 @@ description: 五阶段、16 篇选题参考，按研究进度与证据成熟度�
 
 | 篇次  | 标题                              |
 | --- | ------------------------------- |
-| 01  | 同一个 Ascend C Hello World，是怎么编译和运行的？ |
+| 01  | 一个 Ascend C Kernel，是怎样从源码运行到 NPU 上的？ |
 | 02  | 同样是计算，NPU 为什么要区分 Vector 和 Cube？ |
 | 03  | 只做一次加法，为什么还要搬来搬去？               |
 
-01 用现有 Hello World 追踪 Host 与设备代码的构建、链接和启动，再比较无卡 WSL 中的 CPU 调试、SIM 仿真和 NPU 真机路径。Fatbin 用来解释设备代码如何随程序交付，PTX 与 AscendNPU IR 用来引出开发者能观察和控制的层级。具体取证安排见 [Hello World 研究计划](../knowledge/hello_world/plan.md)。
+第 01 篇从无卡环境也能打印 Hello World 的疑问出发，追踪 Host 与 Device 的分工。通过链接前后的真实产物解释 Fatbin 如何携带设备程序，再沿 Host 的提交与同步过程，对照 CPU 调试、SIM 仿真和 NPU 真机各自能验证什么。最后把打印换成向量加，引出数据从哪里来、由谁计算的问题。参见[异构程序的构建与执行机制](../knowledge/heterogeneous_execution/README.md)和 [Hello World 最初的研究问题](inbox/hello_world/plan.md)。
 
 第 02 篇接着打开设备内部，介绍 Vector、Cube、存储和搬运资源。
 

@@ -1,14 +1,20 @@
 ---
 figure_plan: ../assets/figures/plans/01-hello-world.md
 series: AI Kernel 101：从 Hello World 到 FlashAttention
-title: 没有昇腾 NPU，真的能写出第一个 Kernel 吗？
+title: 一个 Ascend C Kernel，是怎样从源码运行到 NPU 上的？
 aliases:
+  - 没有昇腾 NPU，真的能写出第一个 Kernel 吗？
   - 第 01 篇：Hello World 与运行模式
   - 没有昇腾 NPU，如何跑通第一个 Kernel？
-writing_status: 已完成
-to_do_list: []
+writing_status: 提纲
+publication_status: 未确认
+to_do_list:
+  - 按新提纲重组旧稿，保留无卡问题作为开场，从最小 Kernel 追踪到 Host 提交与同步。
+  - 从已完成的 NPU 报告选取内嵌设备 ELF、链接前后字节对照和 Host 引用证据，补二进制结构图。
+  - 核对历史 CPU、SIM 和无卡失败记录，补充构建产物对照，修复旧稿的实验与源码链接。
+  - 区分打印、功能正确性与性能测量，用向量加衔接第 02、03 篇。
 start_time: 2026-11-01
-description: 从第一个 Hello World 出发，理解程序怎样从 Host 进入 Kernel，以及 CPU 调试、SIM 仿真和 NPU 真机各自能够检验什么。
+description: 从 Hello World 的构建产物追踪设备代码如何随 Host 程序交付、怎样提交执行，以及 CPU 调试、SIM 仿真和 NPU 真机各自能验证什么。
 ---
 
 # 写在最前面
