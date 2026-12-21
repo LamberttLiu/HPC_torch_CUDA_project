@@ -7,7 +7,7 @@ description: 记录 Ascend C Hello World 的云端 NPU 构建与运行，追踪 
 
 同一份 `hello_world.cpp` 里，Host 通过 `hello_world<<<8, 0, stream>>>()` 发射内核，Device 侧的 `hello_world()` 打印 Block 编号。毕昇把两侧代码放在了哪里？链接成 `demo` 后，Host 怎样找到内嵌的 Device ELF？
 
-本文沿用[编译、链接与装载](../../compile_link_load/README.md)的分析方法。第 1–5 节保留云端 NPU 实验现场，第 6–9 节按问题对照构建记录和本地静态复查，第 10 节打开内层 ELF。
+本文沿用[编译、链接与装载](../../compile_link_load/README.md)的分析方法。先从构建日志找到毕昇生成的目标文件和可执行文件，再沿 Host 侧的指针和长度定位内嵌的 Device ELF。
 
 ## 0. 实验环境与证据来源
 
@@ -17,7 +17,7 @@ description: 记录 Ascend C Hello World 的云端 NPU 构建与运行，追踪 
 
 云端实验日期为 2026-11-21。配置与构建日志中的路径分别标出 CANN 9.1.0 和 CMake 3.20.5。编译目标为 `dav-2201`，现有记录未注明实际 NPU 型号。
 
-2026-12-19 在本地 WSL2（x86_64，GNU readelf 2.42）从仓库根目录读取云端产物副本，2026-12-21 复查内层 ELF。两次本地检查都没有重新构建或运行 `demo`。下文将本地回显标为“本地复查”，长输出注明摘录范围。
+静态分析使用本地 WSL2（x86_64，GNU readelf 2.42）中的云端构建产物副本。构建日志、运行回显和分析结果统一保存在 `lab/hello_world/results/npu-build/`。
 
 ## 1. 启动脚本，创建记录目录
 
@@ -108,9 +108,9 @@ cmake --build "$PWD/lab/hello_world/results/npu-build/build" \
 [HOST][OK] aclFinalize: ret=0
 ```
 
-### 本地复查 · 脚本保存的 `run.log`
+### 脚本保存的 `run.log`
 
-从仓库根目录设置后文共用的变量。`$record` 保存原始构建日志和产物。12 月 19 日新建的复查目录现已移至 `lab/hello_world/results/ascend_c_20261219`，下方 `out` 采用迁移后的位置。复跑时另取空目录，避免覆盖已保存的记录。命令省略保存回显的 `tee` 和重定向。
+从仓库根目录设置后文共用的变量。构建产物在 `$record/build/`，分析日志和提取的二进制文件直接放在 `$record/`。下文省略保存分析回显的 `tee` 和重定向。
 
 ```bash
 export LC_ALL=C
@@ -118,8 +118,6 @@ record=lab/hello_world/results/npu-build
 build="$record/build"
 obj="$build/CMakeFiles/demo.dir/hello_world.cpp.o"
 demo="$build/demo"
-out=lab/hello_world/results/ascend_c_20261219
-mkdir "$out"
 ```
 
 ```bash
@@ -256,7 +254,7 @@ nl -ba lab/hello_world/results/npu-build/build.log | sed -n '11,17p'
 第 12 行把源码编译为 `hello_world.cpp.o`，第 14–15 行通过 `link.txt` 将这个目标文件链接为 `demo`，第 17 行报告构建完成。日志只展示了两次毕昇调用，内部子命令及中间产物仍待检查。
 
 <details>
-<summary>本地复查 · 对照 build.log 和 link.txt 中的毕昇命令</summary>
+<summary>对照 build.log 和 link.txt 中的毕昇命令</summary>
 
 ```bash
 $ grep '/bin/bisheng ' "$record/build.log"
@@ -318,9 +316,9 @@ LC_ALL=C readelf -W -d lab/hello_world/results/npu-build/build/demo | grep -F '(
 `DT_FLAGS_1` 设置了 `DF_1_PIE`，确认本次运行的 `demo` 是 PIE。
 
 <details>
-<summary>本地复查 · 两个外层 ELF 的文件头与入口地址</summary>
+<summary>两个外层 ELF 的文件头与入口地址</summary>
 
-先看文件头。以下从 `$out/headers.log` 摘出文件名、位宽、字节序、类型、架构和入口地址。
+先看文件头。以下从 `$record/headers.log` 摘出文件名、位宽、字节序、类型、架构和入口地址。
 
 ```bash
 $ readelf -h "$obj" "$demo"
@@ -451,7 +449,7 @@ Relocation section '.rela.init_array' at offset 0x4ce0 contains 1 entry:
 
 `.rela.data` 的唯一一条记录恰好命中 `fatbinDataPtr`，目标为 `.aicore_binary + 0`。另外两条记录给出了不同的引用关系。`__aicore_rel_rec` 在节内 `0x8` 处引用 `__aicore_rel_binary` 开头。`.init_array` 的第一个条目引用 `.text+0x668`，与符号表里 `cceModuleCtor` 的位置一致。
 
-**本地复查**补全了指针位置的原始字节。以下从 `$out/relocations.log` 摘出 `.rela.data`，并显示 `$out/data.log` 中的整个 `.data`。
+再看指针位置的原始字节。以下从 `$record/relocations.log` 摘出 `.rela.data`，并显示 `$record/data.log` 中的整个 `.data`。
 
 ```bash
 $ readelf -W -r "$obj"
@@ -492,9 +490,9 @@ There are 34 section headers, starting at offset 0x5c5c8:
 两节都保留了原来的大小，但在文件中的位置变了。对照 `Off` 列，`.aicore_binary` 从 `0x700` 移到 `0x32f00`，大小仍是 `0x1bf0`。`__aicore_rel_binary` 从 `0x2698` 移到 `0x8ef8`，大小仍是 `0x1591`。`demo` 的节表里也能看到 `__aicore_rel_rec`。
 
 <details>
-<summary>本地复查 · 并排核对两份节表和目标文件符号表</summary>
+<summary>并排核对两份节表和目标文件符号表</summary>
 
-以下从 `$out/sections.log` 摘出代码、数据和相关重定位节，从 `$out/symbols.log` 摘出 `main`、`hello_world`、三个数据符号及相关节符号。
+以下从 `$record/sections.log` 摘出代码、数据和相关重定位节，从 `$record/symbols.log` 摘出 `main`、`hello_world`、三个数据符号及相关节符号。
 
 ```bash
 $ readelf -W -S "$obj" "$demo"
@@ -527,7 +525,7 @@ $ readelf -W -s -C "$obj"
 
 </details>
 
-**本地复查**从 `$out/segments.log` 摘出解释器、四个 `LOAD` 及对应的节映射。
+以下从 `$record/segments.log` 摘出解释器、四个 `LOAD` 及对应的节映射。
 
 ```bash
 $ readelf -W -l "$demo"
@@ -551,7 +549,7 @@ $ readelf -W -l "$demo"
 
 ### 8.4 链接成 PIE 后，谁来填入地址？
 
-**本地复查**在 `demo` 里继续查指向 `.aicore_binary` 起点 `0x62f00` 的记录。以下从 `$out/demo-relocations.log` 摘出匹配的动态重定位，再对照完整的 `.data`。
+在 `demo` 里继续查指向 `.aicore_binary` 起点 `0x62f00` 的记录。以下从 `$record/demo-relocations.log` 摘出匹配的动态重定位，再对照完整的 `.data`。
 
 ```bash
 $ readelf -W -r "$demo"
@@ -605,7 +603,7 @@ __aicore_rel_binary  0a958af6ce008216813ea5e6be330e94a06dadc301184dd9e78625a9e1a
 ```
 
 <details>
-<summary>本地复查 · 两份 .aicore_binary 的起始字节</summary>
+<summary>两份 .aicore_binary 的起始字节</summary>
 
 ```bash
 $ readelf -W -x .aicore_binary "$obj" | head -n 8
@@ -629,23 +627,23 @@ Hex dump of section '.aicore_binary':
 
 </details>
 
-**本地复查**按节表的 `Off` 和 `Size` 提取两份 `.aicore_binary`，再逐字节比较。以下保留 12 月 19 日 `compare.log` 中的原始路径。两份文件和日志现均在第 4 节的 `$out` 下。
+按节表的 `Off` 和 `Size` 提取两份 `.aicore_binary`，再逐字节比较。长度、比较结果和摘要保存在 `$record/compare.log`。
 
 ```bash
-$ dd if="$obj" of="$out/obj.bin" bs=1 skip=$((0x700)) count=$((0x1bf0)) status=none
-$ dd if="$demo" of="$out/demo.bin" bs=1 skip=$((0x32f00)) count=$((0x1bf0)) status=none
-$ wc -c "$out/obj.bin" "$out/demo.bin"
- 7152 lab/compile_link_load/results/ascend_c_20261219/obj.bin
- 7152 lab/compile_link_load/results/ascend_c_20261219/demo.bin
+$ dd if="$obj" of="$record/obj.bin" bs=1 skip=$((0x700)) count=$((0x1bf0)) status=none
+$ dd if="$demo" of="$record/demo.bin" bs=1 skip=$((0x32f00)) count=$((0x1bf0)) status=none
+$ wc -c "$record/obj.bin" "$record/demo.bin"
+ 7152 lab/hello_world/results/npu-build/obj.bin
+ 7152 lab/hello_world/results/npu-build/demo.bin
 14304 total
-$ cmp "$out/obj.bin" "$out/demo.bin" && echo "cmp: identical"
+$ cmp "$record/obj.bin" "$record/demo.bin" && echo "cmp: identical"
 cmp: identical
-$ sha256sum "$out/obj.bin" "$out/demo.bin"
-e0dd748b8847886b3cd13457b38753e32e2f5a6cb432520fa40dd8a34fa9a559  lab/compile_link_load/results/ascend_c_20261219/obj.bin
-e0dd748b8847886b3cd13457b38753e32e2f5a6cb432520fa40dd8a34fa9a559  lab/compile_link_load/results/ascend_c_20261219/demo.bin
+$ sha256sum "$record/obj.bin" "$record/demo.bin"
+e0dd748b8847886b3cd13457b38753e32e2f5a6cb432520fa40dd8a34fa9a559  lab/hello_world/results/npu-build/obj.bin
+e0dd748b8847886b3cd13457b38753e32e2f5a6cb432520fa40dd8a34fa9a559  lab/hello_world/results/npu-build/demo.bin
 ```
 
-`cmp` 成功后才执行 `echo`。两份文件都是 7152 字节，内容相同，摘要与此前记录一致。`demo` 中对应的文件区间是 `[0x32f00, 0x34af0)`。`__aicore_rel_binary` 的对照依据是上面的整节摘要。
+`cmp` 成功后才执行 `echo`。两份文件都是 7152 字节，内容相同，摘要与上面列出的整节摘要一致。`demo` 中对应的文件区间是 `[0x32f00, 0x34af0)`。`__aicore_rel_binary` 的对照依据是上面的整节摘要。
 
 ## 9. 哪些 Host 符号在链接后仍需解析？
 
@@ -685,7 +683,7 @@ Dynamic section at offset 0x32b40 contains 37 entries:
  0x000000000000001b (INIT_ARRAYSZ)       24 (bytes)
 ```
 
-**本地复查**从 `$out/dynamic.log` 摘出全部 `NEEDED` 和 `FLAGS_1`。
+以下从 `$record/dynamic.log` 摘出全部 `NEEDED` 和 `FLAGS_1`。
 
 ```bash
 $ readelf -W -d "$demo"
@@ -710,16 +708,16 @@ Dynamic section at offset 0x32b40 contains 37 entries:
 
 ## 10. 打开内层 ELF，区分两侧的 `hello_world`
 
-2026-12-21 在本地对第 8.5 节提取的 `obj.bin` 继续执行 `readelf`。两份提取结果已逐字节比对一致，这里只检查其中一份。完整回显在 `$out/inner-header.log`、`$out/inner-sections.log` 和 `$out/inner-symbols.log`。下面摘出文件类型、架构、代码和数据节、内核元数据及函数符号。
+对第 8.5 节提取的 `obj.bin` 继续执行 `readelf`。两份提取结果已逐字节比对一致，这里只检查其中一份。完整回显在 `$record/inner-header.log`、`$record/inner-sections.log` 和 `$record/inner-symbols.log`。下面摘出文件类型、架构、代码和数据节、内核元数据及函数符号。
 
 ```bash
-$ readelf -h "$out/obj.bin"
+$ readelf -h "$record/obj.bin"
   Class:                             ELF64
   Type:                              EXEC (Executable file)
   Machine:                           <unknown>: 0x1029
   Entry point address:               0x0
 
-$ readelf -W -S "$out/obj.bin"
+$ readelf -W -S "$record/obj.bin"
 There are 14 section headers, starting at offset 0x1870:
   [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
   [ 1] .text             PROGBITS        0000000000000000 0000e8 000870 00  AX  0   0  4
@@ -730,7 +728,7 @@ There are 14 section headers, starting at offset 0x1870:
   [ 9] __CCE_KernelMetaData NOTE            0000000000000000 0011e4 000004 00      0   0  4
   [10] .ascend.meta._Z11hello_worldv NOTE            0000000000000000 0011e8 000018 00      0   0  4
 
-$ readelf -W -s -C "$out/obj.bin"
+$ readelf -W -s -C "$record/obj.bin"
    Num:    Value          Size Type    Bind   Vis      Ndx Name
     37: 0000000000000000  2160 FUNC    GLOBAL DEFAULT    1 hello_world()
 ```
@@ -746,23 +744,21 @@ GNU readelf 2.42 将内层文件识别为 `EXEC`，对 `Machine` 只给出 `<unk
 
 由此还能定位内核代码在 `demo` 中的文件偏移。内层 `.text` 从 `obj.bin` 的 `0xe8` 开始，所以它在 `demo` 中从 `0x32f00 + 0xe8 = 0x32fe8` 开始。
 
-## 11. 结论与复查入口
+## 11. 结论与文件位置
 
 毕昇第一次调用生成的 `.o` 已包含 Host 代码和内嵌的 Device ELF。第二次调用生成 AArch64 PIE，改变了 `.aicore_binary` 的位置，保留了全部字节。指针和长度位于外层 `.data`，动态重定位记录给出了装载时应填入的地址。
 
 云端运行记录确认 8 个 Block 都打印了 Hello World。要确定内嵌 ELF 何时注册、何时加载，还需追踪 Host 侧读取指针和长度的代码，并核对运行时调用记录。
 
 ```text
-lab/hello_world/results/
-├── npu-build/                  云端脚本生成，本地保留副本
-│   ├── configure.log、build.log、run.log
-│   └── build/                  含 demo、hello_world.cpp.o 和构建规则
-└── ascend_c_20261219/          本地静态复查
-    ├── obj.bin、demo.bin       分别从 .o 和 demo 提取的 .aicore_binary
-    ├── compare.log             逐字节比较与 SHA-256
-    ├── run.log                 云端脚本日志的副本
-    ├── inner-*.log             12 月 21 日补查的内层 ELF 回显
-    └── 其他 *.log              12 月 19 日的外层 ELF 与构建记录复查
+lab/hello_world/results/npu-build/
+├── configure.log、build.log、run.log   脚本保存的配置、构建和运行日志
+├── build/                             含 demo、hello_world.cpp.o 和构建规则
+├── bisheng.log、link.log              毕昇调用和链接命令
+├── obj.bin、demo.bin                  分别从 .o 和 demo 提取的 .aicore_binary
+├── compare.log                        长度、逐字节比较结果和 SHA-256
+├── inner-*.log                        内层 ELF 的文件头、节表和符号表
+└── 其他 *.log                         外层 ELF 的分析回显
 ```
 
 `results/` 仅保存在本地。复跑需要先取得这次构建产物或在 NPU 环境重新构建。换用其他产物时，按实际节表更新 `dd` 的偏移和长度。
