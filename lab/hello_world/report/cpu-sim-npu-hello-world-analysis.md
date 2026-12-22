@@ -1,5 +1,6 @@
 ---
 experiment_time: 2026-12-21
+last_edit_time: 2026-12-22
 description: 对照 WSL 的 CPU、SIM 与云端 NPU 三份 Hello World 产物，从 Host 调用点、内嵌 ELF 和仿真指令记录判断 Kernel 的执行路径。
 ---
 # Ascend C Hello World 在 CPU、SIM 和 NPU 模式下怎样构建和执行？
@@ -109,7 +110,7 @@ SIM 第 49 行的 8 个 `[AIV Block i/8]` 前缀和同步成功提示挤在同�
 
 ### 2.1 先看 Host 的动态依赖
 
-脚本运行结束后，手工检查了 CPU、SIM 的构建产物。NPU 复用前次报告的同名文件。整理时将 CPU、SIM 的手工输出及本次新增的 NPU 反汇编移入各自的 `*-build-extra/`。下文按移动后的位置写输出路径。最初从仓库根目录执行下面四条 `readelf` 命令，因此原有 `headers.log` 和 `sections.log` 中的 `File:` 行比下面的写法多一个 `lab/hello_world/` 前缀。
+脚本运行结束后，手工检查了 CPU、SIM 的构建产物。三种模式的手工分析结果均保存在各自的 `*-build-extra/`。NPU 复用前次分析的同名文件，另补做了反汇编。下文按移动后的位置写输出路径。最初从仓库根目录执行下面四条 `readelf` 命令，因此原有 `headers.log` 和 `sections.log` 中的 `File:` 行比下面的写法多一个 `lab/hello_world/` 前缀。
 
 ```bash
 for mode in cpu sim; do
@@ -139,7 +140,7 @@ CPU 的 `run.log` 开头还有 `[ascendc_acl_stub.cpp][check_interface:325]`。�
 ### 2.2 取出三份内嵌 ELF
 
 ```bash
-grep -H '\.aicore_binary' results/{cpu-build-extra,sim-build-extra,npu-build}/sections.log
+grep -H '\.aicore_binary' results/{cpu,sim,npu}-build-extra/sections.log
 ```
 
 每份日志先列 `.o`，再列 `demo`。下表取节表的 `Off` 和 `Size` 列，均为十六进制文件偏移和长度。Host 怎样利用指针和长度找到这段内容，见 [NPU 报告第 5–6 节](npu-build-hello-world-analysis.md#5-host-如何引用内嵌的-device-elf)。
@@ -170,8 +171,8 @@ for mode in cpu sim; do
   readelf -WS "$out/obj.bin" > "$out/inner-sections.log"
   readelf -WsC "$out/obj.bin" > "$out/inner-symbols.log"
 done
-cmp results/{sim-build-extra,npu-build}/obj.bin
-sha_files=(results/{cpu-build-extra,sim-build-extra,npu-build}/{obj,demo}.bin)
+cmp results/{sim,npu}-build-extra/obj.bin
+sha_files=(results/{cpu,sim,npu}-build-extra/{obj,demo}.bin)
 sha256sum "${sha_files[@]}" | tee results/sim-build-extra/compare-three.log
 ```
 
@@ -183,7 +184,7 @@ SIM、NPU  e0dd748b8847886b3cd13457b38753e32e2f5a6cb432520fa40dd8a34fa9a559
 ```
 
 ```bash
-grep -EH 'Machine:|\] \.text |FUNC.*hello_world\(\)' results/{cpu-build-extra,sim-build-extra,npu-build}/inner-*.log
+grep -EH 'Machine:|\] \.text |FUNC.*hello_world\(\)' results/{cpu,sim,npu}-build-extra/inner-*.log
 ```
 
 三份内层 ELF 都是小端 `EXEC`，GNU readelf 对 `Machine` 都显示 `<unknown>: 0x1029`。目标架构来自构建命令。三份内层的 `hello_world()` 都从 `.text + 0` 开始，函数长度都等于所在代码节的长度。
@@ -339,7 +340,7 @@ distinct offsets 287 of 540
 
 ## 4. 文件位置和复查入口
 
-以下只列本次用到的文件。`results/` 由 Git 忽略。CPU、SIM 的脚本只负责构建和运行，`*-build-extra/` 中的分析文件需要用上文命令另行生成。原 NPU 报告引用的文件仍在原位。
+以下只列本次用到的文件。`results/` 由 Git 忽略。CPU、SIM 的脚本只负责构建和运行，`*-build-extra/` 中的分析文件需要用上文命令另行生成。NPU 按 `npu-build.tar.gz` 的文件清单归类，归档内的文件保留在 `npu-build/`，其余分析文件放在 `npu-build-extra/`。归类后已按新路径重新生成 `compare-three.log`，六份文件的摘要均未改变。
 
 ```text
 lab/hello_world/results/
@@ -349,9 +350,9 @@ lab/hello_world/results/
 ├── sim-build/                         本地 SIM 脚本及仿真器生成
 │   ├── build/、configure.log、build.log、run.log
 │   └── runtime/                       profile_*.toml、*.dump
-├── npu-build/                         已有云端副本和前次分析
-│   ├── build/、configure.log、build.log、run.log
-│   └── obj.bin、demo.bin、inner-*.log 等
+├── npu-build.tar.gz                    云端归档
+├── npu-build/                         云端原始记录
+│   └── build/、configure.log、build.log、run.log
 ├── cpu-build-extra/                   本地手工分析
 │   ├── headers.log、dynamic.log、sections.log、symbols.log
 │   ├── obj.bin、demo.bin、inner-*.log
@@ -361,8 +362,10 @@ lab/hello_world/results/
 │   ├── obj.bin、demo.bin、inner-*.log
 │   ├── host-disasm.log、object-disasm.log
 │   └── compare-three.log、trace-check.log
-└── npu-build-extra/                   本次补做的静态分析
-    └── host-disasm.log、object-disasm.log
+└── npu-build-extra/
+    ├── headers.log、dynamic.log、sections.log、symbols.log
+    ├── obj.bin、demo.bin、inner-*.log、compare.log 等
+    └── host-disasm.log、object-disasm.log    本次补做的反汇编
 ```
 
 本例中，判断 CPU 执行路径的关键是跟到子进程调用的函数指针。区分 SIM 与 NPU 的关键是继续看提交之后的运行环境和模型记录。换一份构建产物复查时，先重取节偏移、代码长度和首条 PC，再做字节比较。下一步若要回答 CPU 为何仍保留 Device ELF，可以从 `cceModuleCtor` 和 `aclrtBinaryLoadFromData` 在 CPU 环境中的实际绑定和调用记录查起。
