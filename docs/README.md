@@ -4,6 +4,12 @@
 
 以 Ascend C 为实践载体，从第一性原理理解 AI Kernel 的设计与性能优化。本目录管理 16 篇核心文章、5 个知识阶段。具体文章规划可以参考：[系列文章规划](../planning/series-plan.md)。
 
+## 第一阶段 · 认识 NPU 与 Kernel 编程模型
+
+| 篇次 | 文章 | 写作阶段 | 实验证据 |
+| --- | --- | --- | --- |
+| 01 | [一个 Ascend C Kernel，是怎样从源码运行到 NPU 上的？](drafts/hello-world.md) | 提纲 | [NPU 构建与产物分析](../lab/hello_world/report/npu-build-hello-world-analysis.md) |
+
 # 撰写流程阶段
 
 **工作区文章统一使用以下八个阶段。** `docs/drafts` 中每篇文章在 YAML frontmatter 的 `writing_status` 字段填写下表中的完整阶段名称，不使用简称、自由描述或多个状态拼接；本页目录同步展示相同阶段。具体缺项写入 `to_do_list`，实验证据与发布记录分别维护。
