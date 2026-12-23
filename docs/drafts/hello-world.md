@@ -1,8 +1,9 @@
 ---
 series: AI Kernel 101：从 Hello World 到 FlashAttention
 article_id: 01-hello-world
-title: 一个 Ascend C Kernel，是怎样从源码运行到 NPU 上的？
+title: 一个 Hello World，究竟是怎样运行在昇腾 NPU 上的？？
 aliases:
+  - 从一句 Hello World 开始，拆解昇腾 NPU 的编译与执行过程
   - 没有昇腾 NPU，能跑通一个 Kernel 程序吗？
 writing_status: 初稿完成，配图已完成，待发布审核
 publication_status: 未发布
@@ -18,7 +19,10 @@ last_edit_time: 2026-12-23
 description: 从无卡电脑和云端真机上相同的八行打印出发，在 AArch64 程序中找到 Device ELF，沿着 Host 的发射与同步调用，辨认 CPU、SIM 和 NPU 各自执行的代码。
 ---
 
-没有昇腾 NPU，能跑通一个 Kernel 程序吗？
+> 没有昇腾 NPU 的电脑，也能打印出和真机一样的 Hello World。但相同的输出，意味着执行了相同的机器指令吗？本文从一个简单的 Ascend C 程序出发，拆解编译产物，追踪 Kernel 的提交与执行过程，比较 CPU 调试、SIM 仿真和 NPU 真机三种运行路径。
+
+
+刚开始学习 Ascend C 时，和很多人一样，运行了官方提供的 Hello World 示例。看到终端打印出预期的结果以后，很自然地就进入了下一个算子的学习。直到后来，我尝试在一台没有昇腾硬件的个人电脑上重新运行这个程序，才开始认真思考一个问题——**没有昇腾 NPU，能跑通一个 Kernel 程序吗**？
 
 答案是可以的。在一台没有昇腾 NPU 硬件的电脑上，在 WSL 的 Linux 环境里分别用 CPU 调试和 SIM 仿真两种模式，跑通了 Ascend C 的最小 Kernel: Hello World。两份运行日志里都有这样一行输出。
 
