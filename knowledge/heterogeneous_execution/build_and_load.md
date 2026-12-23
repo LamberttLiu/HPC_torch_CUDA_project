@@ -1,96 +1,107 @@
 # 异构程序的构建、封装与装载
 
-用 `file` 检查云端构建的 `demo`，看到的是 AArch64 程序。运行它时，NPU 上的 Kernel 却能打印出 Block 编号。**外层 ELF 的架构说明 Host 代码由谁执行。要找 NPU 执行的代码，还得看这个文件里装了什么。**
+在 [hello_world.cpp](../../lab/hello_world/src/hello_world.cpp) 里，Host 端的 `main()` 和带 `__global__ __vector__` 标记的核函数写在同一个源文件中。但编译完成后，我们交付运行的只是一个 Host 可执行文件（例如云端构建出的 AArch64 程序 `demo`），它却能在 NPU 上跑起核函数。
 
-## Fatbin 在构建过程中解决什么问题？
+要让同一份源码跨过两套指令集顺利运行，工具链和运行时（runtime）需要依次跨过四道关：
 
-在 [hello_world.cpp](../../lab/hello_world/src/hello_world.cpp) 中，Host 从 `main()` 开始，初始化 ACL、选择设备并创建 Stream。执行到 `hello_world<<<8, 0, stream>>>()` 时，Host 发起一次包含 8 个逻辑 Block 的任务，随后调用 `aclrtSynchronizeStream` 等待完成。读取 Block 编号和打印的代码写在由 `__global__ __vector__` 标记的核函数中。
-
-编译工具链有两个目标。Host 控制逻辑要能在主机上运行，Kernel 要面向指定的设备架构生成代码。Host 还需要一种方式找到这份设备程序，并把它交给运行时。
-
-**Fatbin 将设备代码打包，使其可以随 Host 程序一起交付。** [Ascend C 编译说明](https://asc.gitcode.com/guide/programming_guide/compilation_and_execution/operator_compilation/ai_core_operator_compilation.html)描述了 AI Core 二进制先链接成 Fatbin，再与 Host 二进制合并的流程。在本例中，Host 链接器处理的是外层目标文件。设备机器码作为内嵌数据保留下来，仍有自己的代码节、数据节和入口符号。
-
-这里需要区分三个对象。外层 ELF 是主机的程序文件，`.aicore_binary` 是外层文件中的一个节，本次从这个节提取的全部字节恰好构成一份完整的 Device ELF。Fatbin 描述的封装过程可以通过这些产物来核对。仅凭最终文件不能还原编译器内部生成了哪些临时文件，也不能认定所有 Fatbin 都采用这种布局。
-
-[本次构建](../../lab/hello_world/report/npu-build-hello-world-analysis.md) 使用 CANN 9.1.0，主机是 AArch64。[CMake 配置](../../lab/hello_world/src/CMakeLists.txt) 将这个源文件按 ASC 语言处理，实际编译命令用 `--npu-arch=dav-2201` 指定设备目标。这个参数说明编译面向的架构，实验没有记录真机的具体型号。
-
-## 编译到哪一步，两侧代码已经放在一起？
-
-从最终的 `demo` 往前查一层。毕昇第一次调用生成 `hello_world.cpp.o`，第二次调用将它链接成 `demo`。检查第一步的输出，就能在同一个目标文件里找到两份代码。
-
-| 在哪里查找 | 观察到什么 | 能判断什么 |
-| --- | --- | --- |
-| 外层目标文件的 `.text` | `main` 和 64 字节的 `hello_world` | Host 侧也有同名函数 |
-| 从 `.aicore_binary` 提取的内层 ELF | 独立的 `.text`、Kernel 元数据和 2160 字节的 `hello_world()` | 可以把内层代码与源码中的 Kernel 对应起来 |
-
-因此，判断一个符号属于哪一侧时，要先确认正在查看哪份 ELF。只在外层找到同名函数，还不能认定那段指令就是设备执行的核函数。
-
-辨认内层 ELF 时，节名只提供查找线索。这次在节起点观察到 ELF 魔数 `7f 45 4c 46`，按节表的文件偏移和长度提取后，`readelf` 还能解析独立的文件头、节表和符号表。内层的 `.ascend.meta._Z11hello_worldv` 和 `hello_world()` 把它与本次 Kernel 联系起来。GNU readelf 2.42 对内层机器类型只显示 `<unknown>: 0x1029`，`dav-2201` 来自编译命令。
-
-Host 侧的 `fatbinDataPtr` 指向这份 ELF 的起点，`fatbinDataLength` 记录它的总长度。下面只列出与本次分析有关的部分，内外层偏移分别从各自的 ELF 文件头算起。
-
-```text
-hello_world.cpp.o                         外层 AArch64 ELF
-├── .text                                 Host 指令，包括 main 和 hello_world
-├── .data                                 fatbinDataPtr、fatbinDataLength
-└── .aicore_binary                        外层偏移 0x700，长度 7152 字节
-    └── 设备 ELF
-        ├── .text                         内层偏移 0xe8，长度 2160 字节
-        ├── .rodata
-        ├── .ascend.meta._Z11hello_worldv
-        └── .symtab
+```mermaid
+flowchart LR
+    A["1. 双端编译与封装"] --> B["2. 链接与加载重定位"]
+    B --> C["3. main 前自动注册"]
+    C --> D["4. 运行时查找与发射"]
 ```
 
-因此，在这份 `.o` 中直接读取设备代码节的开头，要定位到 `0x700 + 0xe8 = 0x7e8`。Host 交给装载接口的范围从 `0x700` 对应的 ELF 头开始，覆盖整份设备程序。后续[比对 SIM 指令](execution_modes.md#怎样确认模型记录的是这份内嵌代码)时，用的则是提取后内层 `.text` 的起点。
+1. **双端编译与封装**：把源码分别编成 Host 机器码和 Device 机器码，再把 Device 程序打包进 Host 产物一起交付。
+2. **链接与加载重定位**：链接和进程加载都会改变数据位置，必须通过重定位接力，确保 Host 始终拿得到 Device 程序的准确地址。
+3. **`main` 前自动注册**：用户源码里没有手写“加载 Device 程序”，编译器通过全局初始化钩子，在进入 `main()` 之前把这份字节交给运行时。
+4. **运行时查找与发射**：执行到 `<<<...>>>` 时，运行时从已注册的二进制中查找 Kernel 入口并提交任务（详见[Host 与 Device 的分工](host_and_device.md)）。
 
-这次观察能确定设备程序在最终链接前就已嵌入目标文件。其他工具链或构建配置采用什么节名、包含多少设备映像，仍要检查各自的产物。
+## 第一关：双端编译与 Fatbin 封装
 
-## 设备程序换了位置，Host 怎样找到它？
+普通 C++ 编译器只面向一种 CPU 架构生成指令，而 Ascend C 编译器必须同时完成两件事：把控制逻辑编成 Host 可执行指令，把核函数编成面向目标架构（本例为 `--npu-arch=dav-2201`）的 Device 代码。与此同时，还得有一种打包机制，让 Host 在运行时能随手找到这份 Device 程序。
 
-从 `.o` 和 `demo` 分别提取 `.aicore_binary`，两份内容逐字节一致，文件偏移却从 `0x700` 变成了 `0x32f00`。要理解链接改变了什么，可以沿着 Host 侧的 `fatbinDataPtr` 一直追到装载时。
+这就是 **Fatbin** 解决的问题：把 Device 代码封装起来，随 Host 程序一起交付。按 [Ascend C 编译说明](https://asc.gitcode.com/guide/programming_guide/compilation_and_execution/operator_compilation/ai_core_operator_compilation.html)描述的流程，AI Core 二进制会先链接成 Fatbin，再与 Host 二进制合并。在我们的云端 NPU 构建中，从最终 `demo` 往前追一层就会发现，毕昇第一次调用生成目标文件（object file）`hello_world.cpp.o` 时，两侧代码就已经装在同一个文件里了。
 
-| 阶段 | 指针如何指向设备程序 |
+理解这个文件结构时，我们可以把三个对象清晰分开：外层 ELF 是 Host 程序文件，`.aicore_binary` 是外层文件里的一个自定义节，而从该节提取出的全部字节本身就是一份完整的内层 Device ELF：
+
+```text
+hello_world.cpp.o / demo                  外层 Host ELF（本例为 AArch64）
+├── .text                                 Host 指令（含 main 与外层 hello_world）
+├── .data                                 fatbinDataPtr、fatbinDataLength
+└── .aicore_binary                        内嵌的原始字节（本例共 7152 字节）
+    └── 内层 Device ELF                   完整的独立 ELF 文件
+        ├── .text                         Device 核函数指令（hello_world()）
+        ├── .rodata                       只读数据
+        ├── .ascend.meta.*                Kernel 元数据
+        └── .symtab                       Device 侧符号表
+```
+
+拆解这种嵌套产物时，有两个最容易看花眼的地方：
+
+- **同名符号分属两侧。** 本例的外层 `.text` 里有一个 64 字节的 `hello_world`（Host 侧的包装壳），内层 Device ELF 的 `.text` 里也有一个 2160 字节的 `hello_world()`（真正的 Device 核函数）。判断一个符号属于哪一侧，必须先确认自己看的是外层还是内层 ELF。
+- **节名只是线索，格式和元数据才是证据。** `.aicore_binary` 开头出现 ELF 魔数（magic number）`7f 45 4c 46`，按节表偏移和长度提取后，工具还能解析出独立的文件头、节表、`hello_world()` 符号和 `.ascend.meta._Z11hello_worldv` 元数据节。注意 GNU readelf 2.42 对内层机器类型只显示 `<unknown>: 0x1029`，具体目标架构 `dav-2201` 来自编译参数。
+
+## 第二关：链接与加载都在搬动位置，Host 怎么找到这段字节？
+
+虽然 `.aicore_binary` 在编译生成 `.o` 时就已经嵌入，但它的位置并不是一成不变的：
+
+1. 静态链接把多个节重新排布成可执行文件 `demo` 时，`.aicore_binary` 的文件偏移从 `0x700` 挪到了 `0x32f00`（内容逐字节完全一致）。
+2. `demo` 被编成了位置无关可执行文件（PIE），每次启动时操作系统还会把整个进程映射到随机的加载基址 `B` 上。
+
+既然位置会变，编译器就不能把地址写死。它靠的是**重定位（relocation）**的三步接力，把“Device ELF 在哪”和“它有多长”一路传递到运行时：
+
+| 阶段 | Host 侧怎么记录 Device 二进制的位置？ |
 | --- | --- |
-| 可重定位目标文件 `.o` | 指针所在的 8 字节为零。`.rela.data` 中的 `R_AARCH64_ABS64` 指定要引用 `.aicore_binary` 的起点。 |
-| 链接后的 `demo` | 外层成为位置无关可执行文件（PIE）。设备程序的链接虚拟地址是 `0x62f00`，指针位置是 `0x62e48`。动态重定位记录把两者关联起来。 |
-| Host 进程装载时 | 设装载偏移为 `B`。按 `R_AARCH64_RELATIVE` 的规则推导，动态链接器应在 `B + 0x62e48` 写入 `B + 0x62f00`。本次没有读取进程内存。 |
+| 编译期（`.o`） | 二进制总长度已经确定，直接写入 `.data` 里的 `fatbinDataLength`。指针 `fatbinDataPtr` 所在位置先填零占位，同时在 `.rela.data` 中留下一条静态重定位记录，指向 `.aicore_binary` 的起点。 |
+| 链接期（`demo`） | 链接器把保存指针的 `.data` 和存放 Device ELF 的 `.aicore_binary` 放进同一个可读写的 `PT_LOAD` 加载段，并把静态重定位改写成一条给动态链接器看的相对重定位记录（`R_AARCH64_RELATIVE`）。 |
+| 进程加载期 | 操作系统把各段映射到内存（设基址为 `B`），动态链接器（dynamic linker）按相对重定位规则，在 `fatbinDataPtr` 对应的内存位置填入 `B + .aicore_binary 的链接虚拟地址`。 |
 
-这两个地址可以通过 ELF 的程序头联系起来。`.aicore_binary` 和保存指针的 `.data` 都落在同一个可读写的 `PT_LOAD` 段内。装载器按段把文件内容映射到 Host 进程的虚拟地址空间，动态链接器再按重定位记录填入指针。提取设备 ELF 时用文件偏移 `0x32f00`，进程访问它时用虚拟地址 `B + 0x62f00`。
+这里也要分清“离线分析文件”和“进程访问内存”两套坐标：从 `demo` 文件里提取 Device ELF 时使用的是文件偏移（`Off`），而程序跑起来以后，Host 代码读到的是映射到虚拟地址空间后的地址。具体节偏移、段映射和重定位条目计算见 [NPU 构建报告第 5–6 节](../../lab/hello_world/report/npu-build-hello-world-analysis.md#5-目标文件中的-device-elf-与-host-引用)。
 
-## 谁把这段字节交给运行时？
+## 第三关：源码没写装载语句，运行时怎么拿到这段字节？
 
-上表的 `B + 0x62f00` 是 **Host 进程中这段数据的地址**。它能让主机代码读到 ELF 字节，不能直接当作 NPU 上的指令地址。运行时如何获得这段数据，可以从生成的注册代码中核对。
+到这里为止，`fatbinDataPtr` 拿到的只是 **Host 进程内存里一段字节的起始地址**，覆盖整份 Device ELF（包括文件头、代码、数据和 Kernel 元数据）。Host CPU 不能直接跳转到这段字节里执行，必须把它交给昇腾运行时。
 
-对照 [NPU 目标文件的符号和重定位](../../lab/hello_world/report/npu-build-hello-world-analysis.md#52-目标文件中的符号位置)与[三模式实验的 Host 反汇编](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#43-sim-与-npu-的内核发射及注册调用)，可以把文件中的引用和读取它们的指令对应起来。下表使用 AArch64 **目标文件**的节内偏移，完整反汇编见该实验生成的 `npu-build-extra/object-disasm.log`。
+可翻看 `hello_world.cpp`，开发者在 `main()` 里只写了 `aclInit()` 和 `hello_world<<<8, 0, stream>>>()`，并没有手写任何“装载 Device 二进制”的调用。这件事其实是编译器帮我们藏在启动阶段自动完成的：
 
-| 静态证据 | 对应关系 |
-| --- | --- |
-| `.init_array` 的重定位目标是 `.text + 0x668` | 此处是 `cceModuleCtor`，它跳转到 `__cce_rtLinkedDevBinaryEagerRegister` |
-| 注册分支中，`0x170` 处的 `ldr x0` 引用 `.data + 0x8`，`0x178` 处的 `ldr x1` 引用 `.data + 0x10` | 这两个位置分别是符号表中的 `fatbinDataPtr` 和 `fatbinDataLength` |
-| `0x184` 处调用 `BishengDevBinaryEagerRegister` | 该函数保留这两个参数，并在 `0x78` 处调用 `aclrtBinaryLoadFromData` |
+1. **挂进启动钩子。** 编译器生成一个模块初始化函数（本例中名为 `cceModuleCtor`），并把它登记到 ELF 标准的 `.init_array` 节里。Linux 进程启动时，会在进入 `main()` 之前自动执行 `.init_array` 中的函数。
+2. **读取指针与长度。** `cceModuleCtor` 跳转到注册路径（`__cce_rtLinkedDevBinaryEagerRegister`），注册分支从 `.data` 取出已经由动态链接器修正好的 `fatbinDataPtr` 和 `fatbinDataLength`。
+3. **交给运行时装载。** 注册路径经 `BishengDevBinaryEagerRegister` 调用运行时装载接口（如 CANN 9.1.0 `include/acl/acl_rt.h` 中的 `aclrtBinaryLoadFromData`），把整份 Device ELF 的地址和长度交给运行时，由运行时登记成内部的二进制句柄。
 
-本地 CANN 9.1.0 的 `include/acl/acl_rt.h` 将这个接口的前两个参数声明为二进制数据指针和字节长度，输出参数为二进制句柄。至此，节表、符号表、重定位和调用点都指向同一段数据。静态分析能定位装载接口及其输入，尚未观测注册分支实际何时执行、设备侧何时收到程序，或设备最终把代码放在哪里。
+完成这一步后，等程序真正执行到 `main()` 里的 `<<<...>>>` 时，运行时就已经持有了 Device 二进制句柄，只需查到目标核函数入口并提交本次任务即可（注册与发射的分工见[Host 与 Device 的分工](host_and_device.md)）。顺带一提，CPU 模式产物里同样保留了 `.aicore_binary` 和装载相关代码，但本例打印时实际执行的是本机函数（见[三种运行模式的执行路径](execution_modes.md)）。
 
-发射一次任务是另一项操作。Host 侧要找到要调用的函数，再指定此次任务的 Block 数、参数和 Stream。两组调用的区别见 [Host 与 Device 的分工](host_and_device.md)。[CPU 模式](execution_modes.md)也保留了设备映像和装载相关代码，但本例打印时执行的是本机函数。
+这一条自动注册调用链的符号表、重定位与反汇编核对记录，见 [NPU 构建报告第 5.2 节](../../lab/hello_world/report/npu-build-hello-world-analysis.md#52-目标文件中的符号位置)与[三模式对比报告第 4.3 节](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#43-sim-与-npu-的内核发射及注册调用)。
 
-## 与 CUDA fatbinary 可以类比到哪里？
+## 横向对比：与 CUDA fatbinary 可以类比到哪里？
 
-两套工具链都能把面向设备的代码随 Host 程序交付，由运行时取得可用的设备程序。下表的 Ascend C 一列来自本次实验，CUDA 一列依据 NVIDIA 文档，未在本项目中构建或运行 CUDA 对照程序。
+两套异构工具链都面对同一个工程问题：把面向 Device 编译的代码随 Host 程序一起交付，再由运行时取得可执行的程序映像。
 
 | 比较项 | Ascend C Hello World | CUDA |
 | --- | --- | --- |
-| Host 产物 | 编译生成的 `.o` 已包含设备 ELF，最终链接保留其字节 | `nvcc` 将 fatbinary 嵌入 Host 目标文件 |
-| 设备代码形式 | 从 `.aicore_binary` 提取出一份面向本次目标的 ELF | fatbinary 可包含面向具体 GPU 架构的 cubin，也可以包含 PTX 等中间代码 |
-| 运行时处理 | 在 Host 注册路径中找到二进制地址、长度和装载接口 | 运行时取得适合当前 GPU 的映像，必要时驱动可将兼容的 PTX 即时编译成目标代码 |
-| 检查方式 | 从外层节表定位字节范围，提取后用 `readelf` 检查内层 ELF | `cuobjdump -lelf` 列出 cubin，`-lptx` 列出 PTX，`-xelf all` 提取 cubin |
+| Host 产物 | 编译生成的 `.o` 已包含 Device ELF，最终链接保留其字节 | `nvcc` 将 fatbinary 嵌入 Host 目标文件 |
+| Device 代码形式 | 从 `.aicore_binary` 提取出一份面向本次目标的 ELF | fatbinary 可包含面向具体 GPU 架构的 `cubin`，也可包含 PTX 等中间代码 |
+| 运行时处理 | 在 Host 注册路径中把二进制地址和长度交给装载接口 | 运行时选取适合当前 GPU 的映像，必要时驱动可将兼容的 PTX 即时编译（JIT）成目标代码 |
+| 常用检查方式 | 从外层节表定位字节范围，提取后用 `readelf` 检查内层 ELF | `cuobjdump -lelf` 列出 `cubin`，`-lptx` 列出 PTX，`-xelf all` 提取 `cubin` |
 
-CUDA 的多架构映像与即时编译见 [NVCC 编译流程及 Fatbinaries](https://docs.nvidia.com/cuda/cuda-compiler-driver-nvcc/index.html)，工具选项见 [CUDA Binary Utilities](https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html)。类比限于设备代码的封装与交付。没有证据表明两者二进制格式兼容，也不能由本次 Ascend C 文件中的另一个节 `__aicore_rel_binary` 推断存在第二种架构的映像或类似 PTX 的回退机制。
+这里的类比仅限于“Device 代码如何随 Host 程序封装和交付”。两者的二进制格式并不兼容，我们也不能因为 Ascend C 目标文件里存在另一个节 `__aicore_rel_binary`，就推断它里面一定包含第二种架构的映像或类似 PTX 的回退机制。
 
-## 换一份产物时怎样复核？
+## 换一份产物时，通用复核四步法
 
-1. **定位。** 用 `readelf -h -SW` 核对外层架构、候选节的文件偏移与长度。提取时用 `Off`，不要把链接虚拟地址当作文件偏移。
-2. **辨认。** 按实际格式检查提取结果。能解析为 ELF 时，核对独立的节表、内核元数据、函数名和代码范围。只有节名或文件头魔数时，证据还不够。
-3. **比较。** 对目标文件和可执行文件分别提取，用 `cmp` 验证内容是否改变。长度相等只能说明大小相同。
-4. **追踪引用。** 用 `readelf -WsC`、`readelf -Wr` 和 `llvm-objdump -drC` 确认指针、长度和读取它们的调用点。要证明某次任务使用了哪份程序，还需结合运行环境、任务记录或指令轨迹。
+面对一个新的算子二进制产物，可以沿用下面四步快速核对它的封装与引用关系：
 
-完整取证见 [NPU 构建与产物分析](../../lab/hello_world/report/npu-build-hello-world-analysis.md) 第 3 至 7 节。ELF、重定位与进程装载的基础实验见[编译、链接与装载](../../lab/compile_link_load/README.md)。
+1. **定位。** 用 `readelf -h -SW` 核对外层架构、候选节的文件偏移和长度。提取字节时务必用文件偏移 `Off`，不要误把链接虚拟地址当成文件偏移。
+2. **辨认。** 按实际格式解析提取结果。如果能解析为独立 ELF，核对节表、Kernel 元数据、函数符号和代码节范围；仅凭节名或开头魔数还不够充分。
+3. **比对。** 对目标文件和最终可执行文件分别提取并运行 `cmp`，确认内容有没有在链接阶段被改动。仅看长度相等不能证明逐字节一致。
+4. **追踪引用与执行。** 用 `readelf -WsC`、`readelf -Wr` 和 `llvm-objdump -drC` 确认指针、长度和读取它们的注册调用点。要证明某次运行真正使用了这份代码，还需结合运行环境、任务记录或指令轨迹（参见[比对 SIM 指令](execution_modes.md#怎样确认模型记录的是这份内嵌代码)）。
+
+## 参考资料与实验边界
+
+- **实验依据**：[NPU 构建与产物分析](../../lab/hello_world/report/npu-build-hello-world-analysis.md)（CANN 9.1.0，AArch64 Host，编译目标 `dav-2201`，真机具体型号未记录）、[CMakeLists.txt](../../lab/hello_world/src/CMakeLists.txt)、[CPU、SIM 与 NPU 对比报告](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md)；ELF、重定位与进程装载的基础实验见[编译、链接与装载](../../lab/compile_link_load/README.md)。
+- **官方资料**：[Ascend C 编译说明](https://asc.gitcode.com/guide/programming_guide/compilation_and_execution/operator_compilation/ai_core_operator_compilation.html)、[NVCC 编译流程及 Fatbinaries](https://docs.nvidia.com/cuda/cuda-compiler-driver-nvcc/index.html)、[CUDA Binary Utilities](https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html)。
+- **适用范围与待验证**：
+  - 仅凭最终产物无法还原毕昇内部生成的临时文件，也不能认定所有构建配置或工具链版本都采用相同的节名与单份 ELF 布局。
+  - 加载期的 `fatbinDataPtr` 运行时地址由动态重定位规则推导得出，本次实验未读取运行中进程的内存。
+  - 静态分析已定位注册路径和装载接口调用，但尚未观测注册分支实际触发的时刻、Device 侧何时收到程序，以及 Device 最终将代码放在何处。
+  - CUDA 对比列依据 NVIDIA 官方文档整理，本项目未构建或运行 CUDA 对照程序。
+
+另见 [Host 与 Device 的分工](host_and_device.md) · [三种运行模式的执行路径](execution_modes.md)
