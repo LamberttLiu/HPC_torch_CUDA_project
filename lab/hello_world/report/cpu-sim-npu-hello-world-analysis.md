@@ -1,6 +1,6 @@
 ---
 experiment_time: 2026-12-21
-last_edit_time: 2026-12-22
+last_edit_time: 2026-12-23
 description: 记录在 WSL2 上以 CPU 和 SIM 模式构建、运行 Ascend C Hello World 的过程，与云端 NPU 的构建命令、运行日志和二进制产物对比。
 conclusion: 三种模式下，8 个逻辑 Block 各打印一次 Hello World，Stream 同步成功。CPU 模式由子进程调用本机 x86-64 函数。SIM 与 NPU 的内嵌 Device ELF 均为 7152 字节，内容逐字节一致。SIM 额外链接了仿真库，模型记录的 2296 条指令均与内嵌代码对应位置的机器码相符。
 ---
@@ -74,9 +74,11 @@ done
 
 ## 2. 三种模式的构建与运行日志
 
+三种模式使用同一份源码且都能跑通，先从构建参数和运行日志入手，定位它们最早在哪个阶段开始分叉。
+
 ### 2.1 编译和链接参数
 
-以下检查均在本地 `lab/hello_world/` 下执行。每种模式的原始文件位于 `results/<模式>-build/`，手工分析结果位于 `results/<模式>-build-extra/`。
+以下检查均在本地 `lab/hello_world/` 下执行。每种模式的原始文件位于 `results/<模式>-build/`，手工分析结果位于 `results/<模式>-build-extra/`。下面的脚本批量读取三份 `CMakeCache.txt` 中的模式与架构配置，并从 `build.log` 中提取实际执行的 `bisheng` 编译、链接命令，对照三种模式的参数差异。
 
 ```bash
 for mode in cpu sim npu; do
@@ -104,7 +106,11 @@ CPU、SIM 的 `build.log` 第 20 行和 NPU 的第 17 行均记录了 `[100%] Bu
 
 本机 CANN 9.1.0 的 `$ASCEND_HOME_PATH/x86_64-linux/tikcpp/ascendc_kernel_cmake/asc_modules/CMakeASCInformation.cmake` 第 163–260 行中，CPU 分支同时设置编译和链接选项，SIM 分支在链接阶段加入仿真库。CPU 链接路径中的 `Ascend910B1` 是该模块对 `dav-2201` 的映射。该路径不能用于确认云端 NPU 型号。
 
+从构建命令看，CPU 模式在编译和链接两步都进入了独立分支；SIM 与 NPU 的编译选项一致，可见差异集中在 SIM 链接阶段引入了仿真库。
+
 ### 2.2 脚本运行结果
+
+对照完构建参数后，再检查三份 `run.log` 的运行表现。下面的脚本带行号筛选 Host 接口提示、内核打印、子进程退出和仿真模型启停记录，便于核对各自的输出内容与先后次序。
 
 ```bash
 for mode in cpu sim npu; do
@@ -123,11 +129,15 @@ done
 
 SIM 的 8 个 `[AIV Block i/8]` 前缀与同步成功提示同在第 49 行，Hello World 正文从第 51 行开始。NPU 脚本日志中的前缀和正文在同一行。[云端手动执行记录](npu-build-hello-world-analysis.md#21-手动执行)中先显示 Block 4–7，再显示 0–3，未计入上表。日志行序不能确定内核的起止时间或各 Block 的实际调度顺序。
 
+三份日志虽然都打印了 8 个 Block，但 CPU 的输出全部落在发射返回之前，SIM 日志还出现了仿真模型启停记录；要确认各自实际生成了什么程序、依赖了哪些运行库，需要继续检查构建产物。
+
 ## 3. Host 动态依赖与内嵌 ELF
+
+本节从外到内拆解三种模式的二进制产物：先核对外层可执行文件的架构和动态依赖，再提取其中内嵌的 `.aicore_binary` 节，确认三者携带的设备映像是否相同。
 
 ### 3.1 外层 ELF 类型与直接依赖
 
-CPU 和 SIM 的静态分析使用本地 GNU readelf 2.42。NPU 复用前次报告的同名分析文件。以下命令按整理后的存放位置列出。最初从仓库根目录执行这四条 `readelf` 命令，原始 `headers.log` 和 `sections.log` 中的 `File:` 行多一个 `lab/hello_world/` 前缀。
+CPU 和 SIM 的静态分析使用本地 GNU readelf 2.42。NPU 复用前次报告的同名分析文件。以下命令按整理后的存放位置列出。最初从仓库根目录执行这四条 `readelf` 命令，原始 `headers.log` 和 `sections.log` 中的 `File:` 行多一个 `lab/hello_world/` 前缀。下面的脚本批量导出 CPU 和 SIM 产物的文件头（`-h`）、动态依赖（`-Wd`）、节表（`-WS`）与目标文件符号表（`-WsC`），供后续与 NPU 同名日志对照。
 
 ```bash
 for mode in cpu sim; do
@@ -156,6 +166,8 @@ CPU 的 `run.log` 首行为 `[ascendc_acl_stub.cpp][check_interface:325]`，与�
 
 ### 3.2 内嵌二进制的提取和比较
 
+动态依赖已反映出三者的运行库差异，接着检查各自产物中是否都嵌有设备程序。下面先从三份节表日志检索 `.aicore_binary`，核对它在链接前后的文件偏移与大小。
+
 ```bash
 grep -H '\.aicore_binary' results/{cpu,sim,npu}-build-extra/sections.log
 ```
@@ -168,7 +180,7 @@ grep -H '\.aicore_binary' results/{cpu,sim,npu}-build-extra/sections.log
 | SIM | `0x660` | `0x3a888` | `0x1bf0` | 7152 |
 | NPU | `0x700` | `0x32f00` | `0x1bf0` | 7152 |
 
-CPU 和 SIM 分别从 `.o` 与 `demo` 提取该节，保存为 `obj.bin` 和 `demo.bin`。首次提取使用 `dd bs=1`，在 WSL 挂载盘上逐字节读写较慢。复核时改用 GNU dd 的 `iflag=skip_bytes,count_bytes`，仍以字节为单位指定偏移和长度。`awk` 取列位置对应本次 `readelf -WS` 的输出格式。
+CPU 和 SIM 分别从 `.o` 与 `demo` 提取该节，保存为 `obj.bin` 和 `demo.bin`。首次提取使用 `dd bs=1`，在 WSL 挂载盘上逐字节读写较慢。复核时改用 GNU dd 的 `iflag=skip_bytes,count_bytes`，仍以字节为单位指定偏移和长度。`awk` 取列位置对应本次 `readelf -WS` 的输出格式。下面的脚本按节表中的偏移和长度，从 CPU 和 SIM 的 `.o` 与 `demo` 中切出 `.aicore_binary` 存为 `obj.bin` 和 `demo.bin`，用 `cmp` 核对各自链接前后以及 SIM 与 NPU 之间是否逐字节一致，并导出内层 ELF 信息和六份切片的 SHA-256 摘要。
 
 ```bash
 set -eo pipefail
@@ -202,6 +214,8 @@ SIM、NPU  e0dd748b8847886b3cd13457b38753e32e2f5a6cb432520fa40dd8a34fa9a559
 
 ### 3.3 内层 ELF 的代码节与内核符号
 
+提取出的内嵌二进制本身也是独立 ELF。下面的命令从三份内层分析日志中汇总目标架构、代码节 `.text` 范围和 `hello_world()` 符号大小，核对三份设备映像的结构差异。
+
 ```bash
 grep -EH 'Machine:|\] \.text |FUNC.*hello_world\(\)' results/{cpu,sim,npu}-build-extra/inner-*.log
 ```
@@ -215,9 +229,11 @@ grep -EH 'Machine:|\] \.text |FUNC.*hello_world\(\)' results/{cpu,sim,npu}-build
 
 CPU 与 SIM 的内层 ELF 大小相差 121224 字节（128376 − 7152），其中代码节 `.text` 仅相差 20 字节（2180 − 2160）。`results/cpu-build-extra/inner-sections.log` 还列出了 `.debug_info`、`.debug_line`、`.rela.debug_str_offsets` 等节，与 CPU 编译命令中的 `-g` 相符。本次没有单独切换 `-g` 做对照，未确定它对文件大小的影响。
 
+至此可见，CPU 产物同样嵌有完整的设备 ELF，SIM 与 NPU 的设备 ELF 更是逐字节一致。仅看文件里携带了什么映像，无法断定运行时实际执行了哪份代码，下一步需要反汇编 Host 侧的内核发射点。
+
 ## 4. Host 侧的内核发射调用
 
-本次在 WSL2 上使用 CANN 附带的 LLVM 15.0.5 反汇编三份 `demo`。SIM 和 NPU 另用 `llvm-objdump -drC` 检查目标文件中的调用与重定位。CPU 补用 GNU objdump 核对本机函数和 PLT 入口。
+本次在 WSL2 上使用 CANN 附带的 LLVM 15.0.5 反汇编三份 `demo`。SIM 和 NPU 另用 `llvm-objdump -drC` 检查目标文件中的调用与重定位。CPU 补用 GNU objdump 核对本机函数和 PLT 入口。下面的脚本批量导出后续分析所需的反汇编日志：三份 `demo` 存为 `host-disasm.log`，SIM 和 NPU 的 `.o` 带重定位信息存为 `object-disasm.log`，CPU 模式的 `demo` 另用 GNU objdump 存为 `host-gnu.log`。
 
 ```bash
 source "$HOME/Ascend/cann/set_env.sh"
@@ -259,7 +275,7 @@ objdump -dC --no-show-raw-insn results/cpu-build/build/demo > results/cpu-build-
 | `0x28856`、`0x28872`、`0x2888a` | `AscendCBlockBegin`、`call *-0xe0(%rbp)`、`AscendCBlockEnd` | 通过保存的函数指针调用 `hello_world()` |
 | `0x28466` | `waitpid@plt` | 父进程等待子进程退出 |
 
-编译依赖文件和本机 CANN 头文件的核对命令如下。
+为核对 `RunKernelFunctionOnCpu` 中进程创建与函数指针调用的源码逻辑，下面先从编译依赖文件定位对应头文件，再查看 `kern_fwk.h` 中该函数的实现。
 
 ```bash
 grep -nE 'cpu_debug_launch|kern_fwk.h' results/cpu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o.d
@@ -281,7 +297,9 @@ sed -n '78,171p' "$ASCEND_HOME_PATH/tools/tikicpulib/lib/include/kern_fwk.h"
 
 ### 4.2 CPU 模式的二进制引用与调试日志
 
-`host-gnu.log` 中还保留了装载相关代码。`cceModuleCtor` 跳转到 `__cce_rtLinkedDevBinaryEagerLoad`，其中一个分支读取 `fatbinDataPtr`、`fatbinDataLength` 并调用 `BishengDevBinaryEagerRegister`，后者引用 `aclrtBinaryLoadFromData@plt`。本次未跟踪 CPU 桩库内部对这份内嵌 ELF 的处理。
+前面确认了 CPU 模式最终调用本机函数，但产物里仍保留着 `.aicore_binary`。检查 `host-gnu.log` 可见，其中还保留了装载相关代码。`cceModuleCtor` 跳转到 `__cce_rtLinkedDevBinaryEagerLoad`，其中一个分支读取 `fatbinDataPtr`、`fatbinDataLength` 并调用 `BishengDevBinaryEagerRegister`，后者引用 `aclrtBinaryLoadFromData@plt`。本次未跟踪 CPU 桩库内部对这份内嵌 ELF 的处理。
+
+此外，CPU 调试库运行时在 `npuchk/` 下生成了 8 份检查日志。下面检索其中的 `unsupported` 记录，核对这套调试模拟路径是否存在未支持的设备操作。
 
 ```bash
 grep -n unsupported results/cpu-build/npuchk/*.log
@@ -291,7 +309,7 @@ grep -n unsupported results/cpu-build/npuchk/*.log
 
 ### 4.3 SIM 与 NPU 的内核发射及注册调用
 
-在两份外层 `.o` 的反汇编中，按 `main` 和 `__cce_rtKernelEagerLaunch` 的函数范围提取调用指令及重定位目标。
+确认完 CPU 的本机调用路径后，再核对 SIM 和 NPU 在 Host 侧如何发起内核执行。下面的脚本从两份外层 `.o` 的反汇编中，分别提取 `main` 里的发射调用以及 `__cce_rtKernelEagerLaunch` 内部的目标引用，对照两者的调用链是否一致。
 
 ```bash
 for mode in sim npu; do
@@ -314,9 +332,13 @@ done
 
 两份 `object-disasm.log` 均记录了 `cceModuleCtor` 对 `__cce_rtLinkedDevBinaryEagerRegister` 的引用。`BishengDevBinaryEagerRegister` 中均有对 `aclrtBinaryLoadFromData` 的调用。反汇编可核对这些调用关系，本次未记录运行时各函数的调用时刻。
 
+可见 SIM 与 NPU 不仅内嵌了同一份设备 ELF，Host 侧的注册和发射调用链也相互对应。为确认 SIM 仿真器实际执行的就是这份内嵌代码，下一节将仿真指令日志与提取出的设备代码逐条比对。
+
 ## 5. SIM 任务记录与指令比对
 
 ### 5.1 仿真任务与指令文件
+
+SIM 运行时在 `runtime/` 目录下记录了任务配置和各核的指令轨迹。下面的命令依次查看子任务与 AIV Block 记录、筛出非空的指令日志并查看前两条指令，最后按 32 位小端字转储内层 `obj.bin` 代码节起点（偏移 `0xe8`，即十进制 232）的前 16 字节，初步核对两者的机器码。
 
 ```bash
 cd results/sim-build/runtime
@@ -351,7 +373,7 @@ PC: 0x1154a004   Binary: 0x077b0010   MOVK
 
 8 份日志的首条 PC 均为 `0x1154a000`。同一份日志的 PC 未按地址递增排列，例如 `core0.veccore0.instr_log.dump` 末尾的 `0x1154a86c` 出现在 `0x1154a850` 之前。
 
-本次比对假设 `0x1154a000` 对应内层 `.text + 0`。每条记录在 `obj.bin` 中的文件偏移按 `0xe8 + (PC - 0x1154a000)` 计算。比对范围为长度 `0x870` 的代码节，每次读取 4 字节，与日志中 `Binary` 的小端字节序列比较。
+本次比对假设 `0x1154a000` 对应内层 `.text + 0`。每条记录在 `obj.bin` 中的文件偏移按 `0xe8 + (PC - 0x1154a000)` 计算。比对范围为长度 `0x870` 的代码节，每次读取 4 字节，与日志中 `Binary` 的小端字节序列比较。下面的 Python 脚本遍历全部非空指令日志，按上述偏移公式逐条比对机器码，并统计匹配条数与覆盖到的不同指令位置。
 
 ```bash
 python3 - <<'PY' | tee results/sim-build-extra/trace-check.log
