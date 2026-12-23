@@ -1,50 +1,75 @@
 # 第 01 篇插图规划
 
-对应[第 01 篇正文](../../../drafts/hello-world.md)。三张图均已有脚本及 PNG／SVG，按正文出现顺序编号。通用视觉规范与生成流程见[绘图工作流](../README.md)；本文件集中保存本篇的图示职责、生成入口、来源与限制。
+[Hello World 正文](../../../drafts/hello-world.md)按下表顺序引用六张图。所有插图均由本项目用 Matplotlib 自绘，已生成 PNG 和 SVG，未嵌入外部位图。仓库整体许可证待作者确定。
 
-# 逐图职责
+| 图号 | 正文位置 | 绘图脚本 | 导出文件 |
+| --- | --- | --- | --- |
+| 图 1 | 第一节，介绍 Host 与 Device 后 | [01-fig1-cpu-npu-dataflow.py](../src/01-fig1-cpu-npu-dataflow.py) | [PNG](../gen/01-fig1-cpu-npu-dataflow.png) · [SVG](../gen/01-fig1-cpu-npu-dataflow.svg) |
+| 图 2 | 第二节，解释重定位后 | [01-fig2-elf-fatbin-reloc.py](../src/01-fig2-elf-fatbin-reloc.py) | [PNG](../gen/01-fig2-elf-fatbin-reloc.png) · [SVG](../gen/01-fig2-elf-fatbin-reloc.svg) |
+| 图 3 | 第三节，解释流同步后 | [01-fig3-host-kernel.py](../src/01-fig3-host-kernel.py) | [PNG](../gen/01-fig3-host-kernel.png) · [SVG](../gen/01-fig3-host-kernel.svg) |
+| 图 4 | 第四节，无卡对照测试后 | [01-fig4-run-paths.py](../src/01-fig4-run-paths.py) | [PNG](../gen/01-fig4-run-paths.png) · [SVG](../gen/01-fig4-run-paths.svg) |
+| 图 5 | 第四节，解读第二条 SIM 指令后 | [01-fig5-sim-pc-elf-mapping.py](../src/01-fig5-sim-pc-elf-mapping.py) | [PNG](../gen/01-fig5-sim-pc-elf-mapping.png) · [SVG](../gen/01-fig5-sim-pc-elf-mapping.svg) |
+| 图 6 | 第六节，讨论向量加尾块后 | [01-fig6-vector-add-tail.py](../src/01-fig6-vector-add-tail.py) | [PNG](../gen/01-fig6-vector-add-tail.png) · [SVG](../gen/01-fig6-vector-add-tail.svg) |
 
-| 图号 | 正文位置与解释目标 | 画法与必须保留的边界 |
-| --- | --- | --- |
-| fig1：CPU 与昇腾 NPU 之间的数据流 | “最小的 Kernel”中定义 Host／Device 后，区分内存传输与任务提交 | 主机内存与设备内存以 PCIe 数据箭头连接，任务提交使用虚线；设备侧示意 8 个耦合 AI Core，不表示实验设备布局、物理核数或 8 个 Block 的映射。Hello World 本身没有张量搬运 |
-| fig2：从 Host 到 Device 的异步执行路径 | 解释 Stream 同步后，说明提交、等待、任务完成与资源清理的关系 | Host／NPU Stream 双轨道；提交后立即同步，不插入虚构的 CPU 计算。条长不表示耗时，不表示 Block 串行执行；明确为依赖示意、非实测时间线 |
-| fig3：CPU／SIM／NPU 三种运行路径 | CPU 调试与 SIM 仿真的对照处，说明同一份源码由谁执行 | 三条路径分别构建同名 demo，不共用一个二进制。SIM 模型运行在主机 CPU 上，无需本地物理 NPU；本篇只验证功能，仿真耗时不等于真机性能 |
+## 图 1　CPU 与昇腾 NPU 之间的数据流
 
-# 生成入口与文件
+实线表示 Host 内存与 Device 内存之间经 PCIe 的双向传输，虚线表示 Host 提交任务。数据传输展示一般算子的流程，本例没有输入输出张量。
 
-| 图号 | 生成脚本 | 图片 |
-| --- | --- | --- |
-| fig1 | [01-fig1-cpu-npu-dataflow.py](../src/01-fig1-cpu-npu-dataflow.py) | [PNG](../gen/01-fig1-cpu-npu-dataflow.png) · [SVG](../gen/01-fig1-cpu-npu-dataflow.svg) |
-| fig2 | [01-fig2-host-kernel.py](../src/01-fig2-host-kernel.py) | [PNG](../gen/01-fig2-host-kernel.png) · [SVG](../gen/01-fig2-host-kernel.svg) |
-| fig3 | [01-fig3-run-paths.py](../src/01-fig3-run-paths.py) | [PNG](../gen/01-fig3-run-paths.png) · [SVG](../gen/01-fig3-run-paths.svg) |
+以 Vector 和 Cube 同核部署的耦合架构为例。上排画 0–3，下排画 4、…、N−1、N，N 是最后一个 AI Core 的编号。图中省略 Scalar、片上存储、DMA 和片上互连，不能据此推断实际核数、芯片布局或 Block 到核的映射。
 
-使用批量入口 render.py 并传入脚本文件名（不含扩展名）可生成单图，具体命令见绘图工作流。三图共用 theme.py。
+以下资料用于核对架构概念，实验环境以正文和实验报告为准。
 
-# 本篇的样式细节
+- [昇腾官方基本架构，CANN 商用版 8.0.RC3](https://www.hiascend.com/doc_center/source/zh/canncommercial/80RC3/developmentguide/opdevg/Ascendcopdevg/atlas_ascendc_10_0008.html)说明耦合架构与分离架构的区别。
+- [昇腾产品形态说明，60rc1 文档路径](https://www.hiascend.com/doc_center/source/zh/mindcluster/60rc1/description/productform/昇腾产品形态说明.pdf)给出 Host CPU 通过 PCIe 连接昇腾 Device 的系统形态。
+- [Ascend C 异构系统](https://asc.gitcode.com/guide/programming_guide/programming_model/heterogeneous_system.html)说明两侧的内存空间、数据复制和 Kernel 下发。2026-11-15 查阅的开发预览页标示分支 `master`、提交 `b31f8bdaed16`，构建于 2026-11-12，包含未提交修改。
 
-图 3 的 demo 框使用红色 #C00000、2 px 边框和近白 #FAFAFA 填充；流程箭头与分支线使用近黑 #20262C。Matplotlib 的线宽需按 px × 72 / DPI 换算为 pt。其余样式遵循通用规范，不在本页维护第二套主题参数。
+## 图 2　链接后，Device ELF 换了位置，内容不变
 
-# 来源、证据边界与历史记录
+上下两行按文件偏移排列 Host 的 `.text`、`.data` 和 `.aicore_binary`，只画选定内容，宽度不按比例。红色标记给出 Device ELF 在 `hello_world.cpp.o` 和 `demo` 中的起点，分别为 `0x700` 和 `0x32f00`。蓝色带连接[逐字节一致的两份 Device ELF](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#71-比较链接前后的字节)，内部展开文件头、`.text`、`.rodata` 和 `.ascend.meta`。
 
-三图均为本项目按正文、仓库源码与所列资料生成的概念图，没有嵌入外部位图、没有使用性能数据，仓库整体许可证仍待作者选择。图 2 参考作者提供的 `cuda_streams.png` 的任务轨道、提交箭头与同步线表达，重新绘制为本样例的单 Kernel 流程；参考图的上游来源与许可未提供，不将其收入生成目录或插入正文。
+- **函数地址**　[Host 发射任务](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#43-sim-与-npu-的内核发射及注册调用)时取外层 `hello_world` 的地址，Device 执行内层 `hello_world()`。[两个符号](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#72-内层-elf-与两侧的-hello_world-符号)分别占 64 和 2160 字节。用 `readelf -WsC demo` 复核云端产物，外层函数仍占 64 字节。
+- **指针与长度**　[目标文件](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#53-data-内容与重定位记录)和[可执行文件](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#62-demo-中的指针与长度)中的 `fatbinDataPtr` 均为零。红色虚线指向重定位目标，灰色双向箭头标出 `fatbinDataLength` 覆盖的全部 7152 字节。装载后指针 `B + 0x62f00` 由重定位记录推导，未读取进程内存。
 
-| 图与源码 | 依据／修改内容 | 证据边界与引用 |
-| --- | --- | --- |
-| [01-fig1-cpu-npu-dataflow.py](../src/01-fig1-cpu-npu-dataflow.py) | CPU／主机内存经 PCIe 连接 NPU／设备内存；按作者指定示意 8 个 AI Core，每核展示 Vector／Cube 计算单元；以虚线区分任务提交 | 采用耦合架构抽象，省略 Scalar、片上存储、DMA 与实际片上互连；不表示 A2／A3 分离架构、真实核数、Block 映射或实测芯片布局。数据箭头表示一般算子流程，Hello World 本身没有张量搬运 |
-| [01-fig2-host-kernel.py](../src/01-fig2-host-kernel.py) | [hello_world.cpp](../../../../lab/hello_world/src/hello_world.cpp) 与[01 正文](../../../drafts/hello-world.md)；Host／NPU Stream 双轨道、提交箭头、纯色任务条和同步等待区 | 真机语境的执行依赖示意；样例提交后立即同步，不虚构其间有 CPU 计算；条长不表示时长，单条 Kernel 不表示 Block 串行执行或物理核映射 |
-| [01-fig3-run-paths.py](../src/01-fig3-run-paths.py) | 以 [CMakeLists.txt](../../../../lab/hello_world/src/CMakeLists.txt) 中的可执行程序 `demo` 为产物；CPU／SIM／NPU 分别使用虚线框；明确 SIM 在主机 CPU 上运行仿真模型，无需本地物理 NPU | 同名 `demo` 分别构建，不表示三种模式共用同一二进制；CPU 为功能调试，SIM 为“目标模型中的功能与性能观察”，NPU 为“真实设备功能验证与性能测量”。仿真耗时不等于真机耗时，图形不对应具体板卡布局 |
+## 图 3　从 Host 到 Device 的异步执行路径
 
-初始记录依据为本工作区 2026-11-14 的源码与草稿；当时存在未提交编辑，该日期不能当作固定源码版本。外部资料链接沿用正文，不新增未经核对的硬件或软件版本声明。三图均由第 01 篇引用，生成命令如上。
+Host 和 Device 流各用两条细直线界定，任务框等高。上方用垂直引线标出[样例源码](../../../../lab/hello_world/src/hello_world.cpp)中的调用，同步等待用红底白字。蓝色和红色直箭头分别表示任务提交与完成依赖。
 
-图 3 于 2026-11-15 按作者要求修正为 `demo` 的实际构建运行路径，拆分 SIM／NPU 的观察范围；这次修改仅修正配图，不新增功能或性能测试证据。
+图中以 Kernel 在 Host 等待期间完成为例。[真机日志](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#21-手动执行)记录了启动调用返回后的提示（①）和流同步成功返回的结果（③，`ret = 0`），没有记录 Kernel 执行完成的时刻（②）。条长不代表实测耗时。蓝框内用 0、1、…、6、7 表示 8 个逻辑 Block，排列不表示执行顺序或物理核映射。
 
-新增异构关系图依据为 2026-11-15 的 01 草稿与作者绘图要求，同样由第 01 篇引用。图中 8 核是人为选择的图示数量，不能用来反推具体型号的物理规格。以下来源只用于概念与结构核对，不构成实验设备的软件版本记录：
+构图参考作者提供的 `cuda_streams.png` 中的任务轨道和依赖箭头，按本例的单次 Kernel 启动重绘。参考图的上游作者、原始链接和许可未核实，原图未收入图包或正文。
 
-- [昇腾官方基本架构，CANN 商用版 8.0.RC3](https://www.hiascend.com/doc_center/source/zh/canncommercial/80RC3/developmentguide/opdevg/Ascendcopdevg/atlas_ascendc_10_0008.html)：Vector／Cube 同核部署的耦合架构，以及矩阵核／向量核独立的分离架构。原图未复制，结构由本项目用 Matplotlib 重新绘制。
-- [昇腾产品形态说明，60rc1 文档路径](https://www.hiascend.com/doc_center/source/zh/mindcluster/60rc1/description/productform/昇腾产品形态说明.pdf)：Host CPU 与昇腾 Device 通过 PCIe 连接的异构形态；不描述 PCIe 代际、带宽或特定板卡规格。
-- [Ascend C 异构系统](https://asc.gitcode.com/guide/programming_guide/programming_model/heterogeneous_system.html)：Host／Device 的职责、独立内存空间、数据复制与 Kernel 下发。查阅日期 2026-11-15，页面标示 master、提交 `b31f8bdaed16`、构建于 2026-11-12 且包含未提交修改；这是开发预览资料，不当作稳定 CANN 版本声明。
+## 图 4　同一份源码，三种执行路径：CPU / SIM / NPU
 
-单图生成：`.local/figures-venv/Scripts/python.exe docs/assets/figures/render.py 01-fig1-cpu-npu-dataflow`。
+从 `hello_world.cpp` 分出三条构建路径。三个灰色 `demo` 框都画出 Host 的 `.text` 和内嵌 Device ELF。蓝色区域标出打印逻辑所在的位置，箭头指向执行它的处理器或仿真模型。
 
-初始渲染环境记录（非当前机器环境声明）：Python 3.15.2、Matplotlib 3.11.2；实际字体为华文中宋 1.02、微软雅黑 6.31、Cascadia Code 2407.024，版本读取自字体元数据。字体使用与嵌入遵循各自所附产品条款和字体许可；未将字体文件收入仓库，也未另行授予字体许可。跨环境字体版本变化可能改变字宽，需重新目视检查。旧孪生调试参考图片在本轮整理前已从工作区删除，本轮未恢复；其来源与许可仍待核对。
+- **CPU**　[打印逻辑由 Host 本机函数执行](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#41-cpu-模式的本机函数调用)。图中保留 128376 字节的内嵌 Device ELF，箭头从 Host 的 `.text` 引出。
+- **SIM 与 NPU**　[两份 Device ELF](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#32-内嵌二进制的提取和比较)各占 7152 字节，逐字节一致。箭头从 Device ELF 分别指向 Host CPU 内的仿真模型和云端的物理 NPU。CPU 和 SIM 共用本地 WSL2 无卡环境框，NPU 单列在云端真机环境框中。
 
+架构和字节数仅对应[本次三模式对照实验](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md)（CANN 9.1.0，`dav-2201`）。底部列出各模式的用途。本次只检查功能和执行路径，未测量 Kernel 性能，也未采集真机指令轨迹。
+
+## 图 5　从 Device ELF 到 SIM 日志：一条指令的对应关系
+
+取 [SIM 指令日志](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#52-指令地址与内层代码的对应关系) `core0.veccore0.instr_log.dump` 的前两条记录。顶部将 PC 与文件偏移上下对齐，用虚线连接对应位置。假设首条 PC `0x1154a000` 对应 `obj.bin` 的 `.text` 起点 `0xe8`，第二条 PC `0x1154a004` 对应文件偏移 `0xe8 + 4 = 0xec`。
+
+在 `.text` 中用天蓝色标出第二条指令，放大偏移 `0xec` 至 `0xef` 的四个字节 `10 00 7b 07`。四条色带连接文件中的字节和小端序读数中的对应位置。红色色带从最低地址处的 `10` 连到最右侧的最低有效字节（LSB）。
+
+底部摘录第二条日志的 PC、`Binary` 和指令名 `MOVK`，高亮与读数一致的 `0x077b0010`。八份日志的匹配结果和去重后的覆盖范围留在正文。云端未采集真机指令轨迹。
+
+## 图 6　从 Block 编号到数据切分：一次向量加法
+
+按正文第六节的向量加示例，将 1000 个元素分给 8 个逻辑 Block，每块最多 128 个元素。上方按有效元素数分配宽度，逐块标出下标范围。天蓝色突出 Block 7，起始下标为 `7 × 128 = 896`。
+
+浅蓝色引线将 Block 7 的有效范围放大到下方。按列对齐输入 $x_i$、$y_i$ 与输出 $z_i$，省略中间重复的列。箭头表示输入搬入和结果写回，深灰色运算条标出 $z_i = x_i + y_i$，在下标 1000 的红线前结束。
+
+区间 `[896, 1000)` 有 `1000 − 896 = 104` 对有效输入。红线右侧用红叉标出按整块长度读写时会越界的 24 个位置 `[1000, 1024)`。图中只推演逻辑分工和数据流，未指定硬件搬运路径，也未执行向量加实验。
+
+## 生成环境与命令
+
+六张图共用[绘图规范](../README.md#主要规范)和 [theme.py](../src/theme.py)。当前版本在 WSL2（Ubuntu 24.04）下生成，使用 Python 3.12.3、Matplotlib 3.11.2、FontTools 4.69.1，字体为思源黑体简体中文 2.005R、Inter 4.001 和 Cascadia Code v2407.24。
+
+按[生成流程](../README.md#生成流程)和[字体与来源](../README.md#字体与来源)准备环境后，在仓库根目录运行[绘图脚本入口](../render.py)，仅生成本篇六张图。
+
+```bash
+python3 docs/assets/figures/render.py 01-fig1-cpu-npu-dataflow 01-fig2-elf-fatbin-reloc \
+  01-fig3-host-kernel 01-fig4-run-paths 01-fig5-sim-pc-elf-mapping 01-fig6-vector-add-tail
+```

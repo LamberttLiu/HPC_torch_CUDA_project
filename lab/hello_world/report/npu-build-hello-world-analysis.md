@@ -1,6 +1,6 @@
 ---
 experiment_time: 2026-11-21
-last_edit_time: 2026-12-22
+last_edit_time: 2026-12-23
 description: 记录 Ascend C Hello World 在云端 NPU 上的构建和运行结果，以及在本地对目标文件和可执行文件所做的静态分析。
 conclusion: 云端 NPU 上手动执行和脚本运行均通过 Stream 同步，8 个逻辑 Block 各打印一次 Hello World。毕昇在编译阶段已将完整的 Device ELF 嵌入 Host 目标文件。链接后，设备程序的文件偏移从 0x700 变为 0x32f00，7152 字节的内容逐字节一致。
 ---
@@ -29,6 +29,8 @@ bash lab/hello_world/npu-build.sh
 
 ### 1.1 配置 NPU 模式
 
+脚本首先调用 CMake 配置 NPU 模式与目标架构，并将完整配置输出保存到 `configure.log`。
+
 ```bash
 cmake -S "$PWD/lab/hello_world/src" \
   -B "$PWD/lab/hello_world/results/npu-build/build" \
@@ -50,6 +52,8 @@ cmake -S "$PWD/lab/hello_world/src" \
 ```
 
 ### 1.2 编译与链接
+
+配置完成后，脚本以串行加详细日志模式执行构建，记录实际调用的编译器和链接命令。
 
 ```bash
 cmake --build "$PWD/lab/hello_world/results/npu-build/build" \
@@ -73,6 +77,8 @@ nl -ba lab/hello_world/results/npu-build/build.log | sed -n '11,17p'
 ```
 
 第 12 行将 `hello_world.cpp` 编译为 `hello_world.cpp.o`。第 14–15 行通过 `link.txt` 将该目标文件链接成 `demo`。第 17 行报告构建完成。日志记录了两次毕昇调用，未列出编译器内部的子命令和中间产物。
+
+构建生成 `demo` 后，下一步在云端执行该程序，确认内核能够按预期完成 8 个逻辑 Block 的打印与流同步。
 
 ## 2. 云端运行记录
 
@@ -141,6 +147,8 @@ $ cat "$record/run.log"
 
 两次运行的 `aclrtSynchronizeStream` 均返回 0，Block 0 至 7 各打印一次。手动执行时先显示 4–7，再显示 0–3，脚本日志中按 0–7 排列。这些记录只反映输出的可见顺序，无法确定 Block 的调度顺序或物理核分配。现有记录未单独保存 `demo` 的进程退出码。
 
+确认云端运行正常并将产物回传本地后，下面从构建规则出发，先核对 CMake 实际生成的编译与链接命令，再逐步拆解目标文件和可执行文件的内部结构。
+
 ## 3. 构建规则与实际命令核对
 
 归档中包含 `configure.log`、`build.log`、`run.log` 和 `build/`。`build.log` 中的编译命令包含两次 `--npu-arch=dav-2201`，链接命令包含一次。核对范围为 `build/CMakeFiles/demo.dir/` 下的 `build.make`、`flags.make` 和 `link.txt`。
@@ -203,9 +211,13 @@ cat "$build/CMakeFiles/demo.dir/link.txt"
 
 该命令与 `build.log` 第 15 行一致，显式输入只有 `CMakeFiles/demo.dir/hello_world.cpp.o`，相对路径以云端 `build/` 为基准。
 
+至此可以确认，构建过程只包含“编译单个 `.o`”和“链接生成 `demo`”两步，且 `link.txt` 中未显式列出任何运行库。接下来从外层 ELF 的文件类型、符号表和动态依赖入手，看毕昇在这两步里为 Host 侧生成并补入了哪些内容。
+
 ## 4. Host ELF 类型、符号与动态依赖
 
 ### 4.1 ELF 文件类型
+
+先用 `file` 检查链接前后的两份文件，确认它们的目标架构与基本格式。
 
 ```bash
 file lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o lab/hello_world/results/npu-build/build/demo
@@ -291,9 +303,11 @@ nm -C lab/hello_world/results/npu-build/build/demo
 
 `AscendGetFuncFromBinary` 和 `AscendLaunchKernelWithHostArgs` 在 `.o` 中均为未定义符号（`U`），链接后在 `demo` 中均有本地代码定义（`t`）。`aclInit`、`aclrtBinaryLoadFromData`、`aclrtGetFuncBySymbol` 和 `aclrtLaunchKernelWithHostArgs` 在两份文件中均为 `U`。
 
+这说明链接阶段已经把 `AscendGetFuncFromBinary`、`AscendLaunchKernelWithHostArgs` 等包装函数静态链入了 `demo` 内部，而 `aclInit`、`aclrtBinaryLoadFromData` 等底层 ACL 接口仍留到运行时由动态库解析。
+
 ### 4.3 PIE 标志和直接依赖
 
-以下从 `$extra/dynamic.log` 摘出全部 `NEEDED`、`FLAGS_1` 和初始化数组条目。
+接着查看 `demo` 的动态节，确认上述未定义符号对应哪些共享库，并核对 PIE 标志与初始化数组。以下从 `$extra/dynamic.log` 摘出全部 `NEEDED`、`FLAGS_1` 和初始化数组条目。
 
 ```bash
 $ readelf -W -d "$demo"
@@ -320,7 +334,11 @@ Dynamic section at offset 0x32b40 contains 37 entries:
 
 `link.txt` 只显式列出 `hello_world.cpp.o`。`demo` 的动态节含 12 项 `NEEDED`，其中包括 `libascendcl.so`、`libruntime.so`、`libc.so.6` 和 `libstdc++.so.6`。本次未跟踪运行时的符号绑定。
 
+可见即使 `link.txt` 未显式指定库选项，毕昇驱动在链接时仍自动注入了 `libascendcl.so`、`libruntime.so` 等运行库。确认外层 ELF 为 AArch64 程序后，下一步需要追查 NPU 执行的设备代码藏在文件的哪一节，以及 Host 侧通过哪些符号和重定位引用它。
+
 ## 5. 目标文件中的 Device ELF 与 Host 引用
+
+前面在符号表中已经看到 `fatbinData`、`fatbinDataPtr` 和 `fatbinDataLength`。本节通过节表、符号位置和重定位记录，把内嵌设备二进制与 Host 侧对它的引用逐一对应起来。
 
 ### 5.1 链接前后的节表
 
@@ -367,7 +385,7 @@ There are 34 section headers, starting at offset 0x5c5c8:
 
 ### 5.2 目标文件中的符号位置
 
-从 `$extra/symbols.log` 摘出函数、三个数据符号及其相关节符号。
+节表显示出 `.aicore_binary` 等自定义节的位置后，下面从 `$extra/symbols.log` 摘出函数、三个数据符号及其相关节符号，定位 `main`、`hello_world` 和 `fatbinData` 相关符号分别落在哪一节。
 
 ```bash
 $ readelf -W -s -C "$obj"
@@ -392,7 +410,7 @@ $ readelf -W -s -C "$obj"
 
 ### 5.3 `.data` 内容与重定位记录
 
-`.rela.data` 的 `Inf=5`，对应第 5 节 `.data`。以下摘录 `$extra/relocations.log` 中涉及 `.data`、`__aicore_rel_rec` 和 `.init_array` 的三组记录，以及 `$extra/data.log` 中的完整 `.data` 内容。
+确认 `fatbinDataPtr` 和 `fatbinDataLength` 位于 `.data` 后，下面核对 `.data` 的原始字节及相关重定位记录，看指针和长度在目标文件中是如何填写的。`.rela.data` 的 `Inf=5`，对应第 5 节 `.data`。以下摘录 `$extra/relocations.log` 中涉及 `.data`、`__aicore_rel_rec` 和 `.init_array` 的三组记录，以及 `$extra/data.log` 中的完整 `.data` 内容。
 
 ```bash
 $ readelf -W -r "$obj"
@@ -420,11 +438,13 @@ Hex dump of section '.data':
 
 `__aicore_rel_rec` 在节内偏移 `0x8` 处引用 `__aicore_rel_binary` 起点。`.init_array` 的第一个条目引用 `.text + 0x668`，与 `cceModuleCtor` 的位置一致。
 
+在目标文件中，`fatbinDataPtr` 的指针位仍是全零，仅靠重定位记录指向 `.aicore_binary`。链接成 PIE 可执行文件 `demo` 后，该节的文件偏移已经变化，下一节继续追踪加载段和动态重定位，看进程装载时如何把这个指针修正到位。
+
 ## 6. 可执行文件的加载段与动态重定位
 
 ### 6.1 程序头与节映射
 
-以下从 `$extra/segments.log` 摘出解释器、四个 `LOAD` 及对应的节映射。
+为确认 `.data` 和 `.aicore_binary` 在进程启动时如何映射到虚拟地址空间，以下从 `$extra/segments.log` 摘出解释器、四个 `LOAD` 及对应的节映射。
 
 ```bash
 $ readelf -W -l "$demo"
@@ -448,7 +468,7 @@ $ readelf -W -l "$demo"
 
 ### 6.2 `demo` 中的指针与长度
 
-`$extra/demo-relocations.log` 中有一条加数为 `0x62f00` 的动态重定位记录。以下摘录该条记录和 `$extra/demo-data.log` 中的完整 `.data` 内容。
+确认两节落在同一个可读写加载段后，再检查 `demo` 中的动态重定位记录和 `.data` 内容，看目标文件里的静态重定位被链接器改写成了什么。`$extra/demo-relocations.log` 中有一条加数为 `0x62f00` 的动态重定位记录。以下摘录该条记录和 `$extra/demo-data.log` 中的完整 `.data` 内容。
 
 ```bash
 $ readelf -W -r "$demo"
@@ -467,11 +487,13 @@ Hex dump of section '.data':
 
 **装载地址推导**　设装载偏移为 `B`，按该记录，动态链接器应在 `B + 0x62e48` 写入 `B + 0x62f00`，指向 `.aicore_binary` 的起点。本次没有读取运行中进程的内存。
 
+至此已经把 Host 侧定位 `.aicore_binary` 的引用链（文件偏移、加载段虚拟地址与动态重定位）串通。最后需要把链接前后的 `.aicore_binary` 字节直接提取出来，核对链接是否改动了设备程序，并解析内层文件确认其中包含设备侧的 `hello_world()`。
+
 ## 7. 提取并检查 Device ELF
 
 ### 7.1 比较链接前后的字节
 
-`.aicore_binary` 的开头分别保存在 `$extra/object-head.log` 和 `$extra/demo-head.log`。
+先查看链接前后两份 `.aicore_binary` 开头的十六进制内容，确认其文件头特征。`.aicore_binary` 的开头分别保存在 `$extra/object-head.log` 和 `$extra/demo-head.log`。
 
 ```bash
 $ readelf -W -x .aicore_binary "$obj" | head -n 8
@@ -520,7 +542,7 @@ __aicore_rel_binary  0a958af6ce008216813ea5e6be330e94a06dadc301184dd9e78625a9e1a
 
 ### 7.2 内层 ELF 与两侧的 `hello_world` 符号
 
-内层 ELF 检查使用 `obj.bin`。以下摘录文件头、代码和数据节、内核元数据及函数符号。完整回显见 `$extra/inner-header.log`、`$extra/inner-sections.log` 和 `$extra/inner-symbols.log`。
+确认两份切片逐字节一致且以 ELF 魔数开头后，以 `obj.bin` 为代表解析内层 ELF，核对其中包含的设备侧内核信息。以下摘录文件头、代码和数据节、内核元数据及函数符号，完整回显见 `$extra/inner-header.log`、`$extra/inner-sections.log` 和 `$extra/inner-symbols.log`。
 
 ```bash
 $ readelf -h "$extra/obj.bin"

@@ -14,8 +14,8 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
 from matplotlib.textpath import TextPath
 
 WIDTH, HEIGHT, DPI = 1920, 1080, 100
-TITLE_SIZE, TITLE_EN_SIZE = 42, 32
-BODY_SIZE, BODY_EN_SIZE = 28, 28
+TITLE_SIZE, TITLE_EN_SIZE = 48, 28
+BODY_SIZE, BODY_EN_SIZE = 28, 25
 WATERMARK_SIZE = 18
 WATERMARK = "AI Kernel 101 | From Hello World to FlashAttention in Ascend C @LambertLiu"
 WATERMARK_COLOR = "#CFD3D7"
@@ -34,7 +34,7 @@ def tint(color, white=0.85):
 BLUE_LIGHT, RED_LIGHT = tint(SKY, 0.91), tint(RED, 0.92)
 
 
-def setup_font():
+def _legacy_fonts():
     """Chinese titles use STZhongsong; body uses YaHei; English uses Cascadia."""
     roles = {"TITLE_CHINESE": "STZhongsong", "CHINESE": "Microsoft YaHei",
              "ENGLISH": "Cascadia Code"}
@@ -49,6 +49,24 @@ def setup_font():
             roles[role] = font_manager.FontProperties(fname=override).get_name()
         elif default not in names:
             raise RuntimeError(f"Install {default} or set FIGURE_{role}_FONT to its file path.")
+    return roles
+
+
+def setup_font(legacy=False):
+    if legacy:
+        roles = _legacy_fonts()
+    else:
+        folder = Path(os.environ.get("FIGURE_FONT_DIR", ROOT / ".local" / "figure-fonts"))
+        files = ("SourceHanSansSC-Regular.otf", "SourceHanSansSC-Bold.otf",
+                 "Inter-400.ttf", "Inter-500.ttf", "Inter-700.ttf", "CascadiaCode-Regular.ttf")
+        missing = [name for name in files if not (folder / name).is_file()]
+        if missing:
+            raise FileNotFoundError(f"Missing in {folder}: {', '.join(missing)}. "
+                                    "See docs/assets/figures/README.md for font setup.")
+        for name in files:
+            font_manager.fontManager.addfont(folder / name)
+        roles = {"CHINESE": "Source Han Sans SC", "ENGLISH": "Inter",
+                 "SUBTITLE": "Inter Medium", "CODE": "Cascadia Code"}
     plt.rcParams.update({"font.family": [roles["ENGLISH"], roles["CHINESE"]],
                          "axes.unicode_minus": False, "svg.fonttype": "path",
                          "svg.hashsalt": "ai-kernel-101", "text.hinting": "none",
@@ -56,35 +74,82 @@ def setup_font():
     return roles
 
 
-def canvas(title_zh, title_en):
-    fonts = setup_font()
+def canvas(title_zh, title_en, *, legacy=False):
+    fonts = setup_font(legacy)
     fig = plt.figure(figsize=(WIDTH / DPI, HEIGHT / DPI), dpi=DPI)
     ax = fig.add_axes((0, 0, 1, 1), xlim=(0, WIDTH), ylim=(HEIGHT, 0))
     ax.set_axis_off()
     ax._figure_fonts = fonts
-    text(ax, WIDTH / 2, 78, title_zh, TITLE_SIZE, ha="center", role="title")
-    text(ax, WIDTH / 2, 140, title_en, TITLE_EN_SIZE, GRAY, ha="center")
+    ax._inline_labels = []
+    text(ax, WIDTH / 2, 78, title_zh, 42 if legacy else TITLE_SIZE, ha="center", role="title")
+    text(ax, WIDTH / 2, 140 if legacy else 144, title_en, 32 if legacy else TITLE_EN_SIZE,
+         GRAY, ha="center", role="subtitle")
     for y in (20, HEIGHT - 38):
-        text(ax, WIDTH / 2, y, WATERMARK, WATERMARK_SIZE, WATERMARK_COLOR, ha="center")
+        text(ax, WIDTH / 2, y, WATERMARK, WATERMARK_SIZE, WATERMARK_COLOR, ha="center", role="code")
     return fig, ax
 
 
 def text(ax, x, y, value, size=None, color=INK, weight="normal", ha="left", va="top", role="body"):
     fonts = ax._figure_fonts
-    family = [fonts["ENGLISH"]]
-    chinese = re.search(r"[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]", value)
+    family = [fonts["ENGLISH"], fonts["CHINESE"]]
+    if "CODE" not in fonts:
+        # Preserve the original typography for figures awaiting migration.
+        family = [fonts["ENGLISH"]]
+        if re.search(r"[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]", value):
+            family.append(fonts["TITLE_CHINESE" if role == "title" else "CHINESE"])
+    elif role == "title":
+        weight = 700
+    elif role in ("subtitle", "code"):
+        family = [fonts[role.upper()]]
+    size = round(size or BODY_SIZE)
+    parts = value.split("`")
+    if len(parts) % 2 == 0:
+        raise ValueError(f"Unpaired code marker in {value!r}")
+    if len(parts) == 3 and not parts[0] and not parts[2]:
+        family = [fonts["CODE"]]
+        parts = [parts[1]]
+    label = ax.text(x, y, "".join(parts), fontsize=size * 72 / DPI, color=color,
+                    fontfamily=family, fontweight=weight, ha=ha, va=va, linespacing=1.45)
+    if len(parts) > 1:
+        ax._inline_labels.append((label, parts))
+    return label
+
+
+def _layout_inline(ax, renderer):
+    """Align inline code with the final baseline and anchor of its label."""
+    for label, parts in ax._inline_labels:
+        x, y = label.get_position()
+        anchor = {"left": 0, "center": 0.5, "right": 1}[label.get_ha()]
+        original = label.get_window_extent(renderer)
+        label.set_va("baseline")
+        y += label.get_window_extent(renderer).y0 - original.y0
+        label.set_ha("left")
+        first = 0 if parts[0] else 1
+        label.set_text(parts[first])
+        if first == 1:
+            label.set_fontfamily(ax._figure_fonts["CODE"])
+        runs = [label]
+        for i in range(first + 1, len(parts)):
+            if parts[i]:
+                runs.append(text(ax, x, y, parts[i], label.get_fontsize() * DPI / 72,
+                                 label.get_color(), va="baseline", role="code" if i % 2 else "body"))
+        widths = [run.get_window_extent(renderer).width for run in runs]
+        x -= anchor * sum(widths)
+        for run, width in zip(runs, widths):
+            run.set_position((x, y))
+            x += width
+    ax._inline_labels.clear()
+
+
+def _sizes(size):
     if size is None:
-        size = BODY_SIZE if chinese else BODY_EN_SIZE
-    size = round(size)
-    if chinese:
-        family.append(fonts["TITLE_CHINESE" if role == "title" else "CHINESE"])
-    return ax.text(x, y, value, fontsize=size * 72 / DPI, color=color,
-                   fontfamily=family, fontweight=weight, ha=ha, va=va, linespacing=1.45)
+        return BODY_SIZE, BODY_EN_SIZE
+    return size if isinstance(size, tuple) else (size, size)
 
 
 def bilingual(ax, x, y, zh, en, color=INK, ha="center", gap=None, *, size=None):
-    """Restore per-label sizes; paired Chinese/English lines share an integer size."""
-    sizes = (BODY_SIZE, BODY_EN_SIZE) if size is None else (round(size), round(size))
+    """Pass a single pixel size or a (primary, secondary) pair."""
+    sizes = _sizes(size)
     gap = max(sizes) + 11 if gap is None else gap
     return (text(ax, x, y, zh, sizes[0], color, ha=ha),
             text(ax, x, y + gap, en, sizes[1], color, ha=ha))
@@ -92,7 +157,7 @@ def bilingual(ax, x, y, zh, en, color=INK, ha="center", gap=None, *, size=None):
 
 def bilingual_in_box(ax, x, y, w, h, zh, en, color=INK, line_gap=12, *, size=None):
     """Center the two lines as one group, using glyph ink bounds, not line leading."""
-    sizes = (BODY_SIZE, BODY_EN_SIZE) if size is None else (round(size), round(size))
+    sizes = _sizes(size)
     labels = [text(ax, x + w / 2, 0, value, size, color, ha="center", va="baseline")
               for value, size in zip((zh, en), sizes)]
     bounds = [TextPath((0, 0), label.get_text(), size=size,
@@ -128,6 +193,7 @@ def save(fig, script):
     output = Path(__file__).resolve().parents[1] / "gen"
     output.mkdir(parents=True, exist_ok=True)
     stem = Path(script).stem
+    _layout_inline(fig.axes[0], fig.canvas.get_renderer())
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     for ax in fig.axes:
