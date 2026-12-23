@@ -26,7 +26,7 @@ def domain(ax, x, width):
 
 
 def main():
-    fig, ax = canvas("三种编译运行的模式区别 —— CPU/SIM/NPU",
+    fig, ax = canvas("三种编译运行的模式区别：CPU / SIM / NPU",
                      "Compilation and Execution Modes: CPU / SIM / NPU")
     ax.add_patch(Polygon([(896, 216), (984, 216), (1024, 256), (1024, 354), (896, 354)],
                          closed=True, facecolor=RED, edgecolor="none"))
@@ -44,18 +44,18 @@ def main():
         bilingual(ax, cx + 32, 404, f"{mode} 编译", f"{mode} build", GRAY, ha="left", size=21)
         box(ax, cx - 168, 492, 336, 90, "#FAFAFA", RED, radius=7, lw=2 * 72 / DPI)
         bilingual_in_box(ax, cx - 168, 492, 336, 90, "可执行程序 demo", "Executable demo", size=23)
-        arrow(ax, [(cx, 586), (cx, 648)], INK)
+        arrow(ax, [(cx, 586), (cx, 636)], INK)
     for left in (138, 698, 1258):
         domain(ax, left, 524)
     chip(ax, 400, 742, 144, "处理器", "CPU")
-    # Host-side monitor encloses the target model.
-    box(ax, 822, 650, 276, 140, CHARCOAL, CHARCOAL, radius=9, lw=0)
-    box(ax, 834, 662, 252, 110, "white", "white", radius=4, lw=0)
-    target = box(ax, 878, 674, 164, 88, BLUE_LIGHT, SKY, radius=5, lw=1.3)
+    # Host-side monitor encloses the target model; lifted slightly for bottom padding.
+    box(ax, 822, 642, 276, 124, CHARCOAL, CHARCOAL, radius=9, lw=0)
+    box(ax, 834, 654, 252, 94, "white", "white", radius=4, lw=0)
+    target = box(ax, 878, 663, 164, 76, BLUE_LIGHT, SKY, radius=5, lw=1.3)
     target.set_linestyle((0, (3, 3)))
-    bilingual_in_box(ax, 878, 674, 164, 88, "目标模型", "NPU model", SKY, size=21)
-    box(ax, 950, 790, 20, 18, CHARCOAL, CHARCOAL, radius=0, lw=0)
-    box(ax, 908, 808, 104, 5, CHARCOAL, CHARCOAL, radius=2, lw=0)
+    bilingual_in_box(ax, 878, 663, 164, 76, "目标模型", "NPU model", SKY, size=21)
+    box(ax, 950, 766, 20, 16, CHARCOAL, CHARCOAL, radius=0, lw=0)
+    box(ax, 908, 782, 104, 5, CHARCOAL, CHARCOAL, radius=2, lw=0)
     # Generic accelerator card, not a particular product's layout.
     box(ax, 1382, 680, 276, 142, CHARCOAL, CHARCOAL, radius=9, lw=0)
     ax.plot([1368, 1368, 1386], [670, 838, 838], color=GRAY, lw=2.6)
@@ -68,12 +68,12 @@ def main():
             box(ax, xx, yy, 14, 7, "#AAB2B9", "#AAB2B9", radius=2, lw=0)
     for cx, zh, en in [(400, "CPU 模式", "CPU mode"), (1520, "真机模式", "NPU mode")]:
         bilingual(ax, cx, 864, zh, en, size=25)
-    bilingual(ax, 960, 826, "在主机 CPU 上运行仿真模型",
+    bilingual(ax, 960, 804, "在 Host CPU 上运行仿真模型",
               "Simulation model on host CPU", size=20)
-    bilingual(ax, 960, 894, "无需本地物理 NPU", "No local NPU required", GRAY, size=18)
+    bilingual(ax, 960, 874, "无需本地物理 NPU", "No local NPU required", GRAY, size=18)
     scopes = [(400, "CPU 域功能调试", "CPU-domain functional debugging"),
               (960, "目标模型中的功能与性能观察", "Model function / performance"),
-              (1520, "真实设备功能验证与性能测量", "Hardware checks / performance tests")]
+              (1520, "真实 NPU 功能验证与性能测量", "Hardware checks / performance tests")]
     for cx, zh, en in scopes:
         bilingual(ax, cx, 968, zh, en, size=21)
     save(fig, __file__)

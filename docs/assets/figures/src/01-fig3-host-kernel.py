@@ -7,8 +7,8 @@ def main():
     fig, ax = canvas("从 Host 到 Device 的异步执行路径", "Asynchronous Execution from Host to Device")
     for y in (440, 710):
         ax.plot([310, 1796], [y, y], color=LINE, lw=1.3, zorder=0)
-    bilingual(ax, 196, 414, "主机", "Host", size=32)
-    bilingual(ax, 196, 684, "设备流", "NPU Stream", size=32)
+    bilingual(ax, 196, 414, "Host", "主机侧", size=32)
+    bilingual(ax, 196, 684, "Device 流", "NPU Stream", size=32)
     box(ax, 316, 384, 246, 112, CHARCOAL, CHARCOAL, radius=7, lw=0)
     bilingual_in_box(ax, 316, 384, 246, 112, "初始化", "Initialize", "white", size=30)
     box(ax, 602, 384, 70, 112, SKY, SKY, radius=7, lw=0)
