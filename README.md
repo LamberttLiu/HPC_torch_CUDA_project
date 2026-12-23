@@ -31,9 +31,7 @@
 
 ## 适合谁读
 
-如果你熟悉 C/C++ 的数组和指针，想试着写第一个 Kernel，可以从 [Hello World](docs/drafts/hello-world.md) 开始。第一篇会从一次函数调用讲起，不要求有本地昇腾设备。后面的例子会用到矩阵乘法、指数函数和基本的浮点误差知识，流水并行和 Roofline 会结合具体算子介绍。
-
-如果你已经在用 Ascend C、CUDA 或 Triton 开发算子，或在做推理部署，可以从关心的性能问题切入，对照实现和实验条件，看看换了输入形状、数据类型或布局，原来的判断还成立吗？
+本系列主要面向初步接触 Kernel 的 C/C++ 工程师、使用 Ascend C/CUDA/Triton 的算子开发者，以及希望理解性能瓶颈的推理与部署工程师。具备基本 C/C++、矩阵运算和编程经验的学生与工程师，都可以开始阅读。如果想试着写第一个 Kernel，可以从 [Hello World](docs/drafts/hello-world.md) 开始。第一篇会从一次函数调用讲起，不要求有本地昇腾设备。后面的例子会用到矩阵乘法、指数函数和基本的浮点误差知识，流水并行和 Roofline 理论会在需要的时候结合具体算子介绍。
 
 ## 系列文章计划
 
@@ -86,7 +84,7 @@ flowchart TD
 
 # 分支管理
 
-`main` 是长期主干。按任务从 `main` 创建短期分支，采用 `类型/主题` 命名，主题用小写英文和连字符，例如 `research/vector-add-tiling`。
+`main` 是长期主干。按任务从 `main` 创建短期分支，采用 `类型/主题` 命名，主题用小写英文和连字符，例如 `research-vector-add-tiling`。
 
 - `research-*` 用于算子研究、性能实验和试错。
 - `docs-*` 用于技术文章、知识笔记和配图。
@@ -99,4 +97,3 @@ flowchart TD
 
 - [插图说明](docs/assets/figures/README.md)，文章内部插图绘制流程与约束
 - [品牌视觉](docs/assets/brand/README.md)，本品牌的视觉设计
-- [品牌序言](docs/preface.md)，一开始想做的初心和想法
