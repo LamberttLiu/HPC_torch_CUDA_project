@@ -1,71 +1,71 @@
-"""Conceptual partitioning of 1,000 vector elements across 8 logical Blocks."""
-from theme import (canvas, bilingual, bilingual_in_box, box, arrow, save, text,
-                   RED, SKY, INK, GRAY, BLUE_LIGHT, RED_LIGHT)
+"""Conceptual vector partition with one cell per potential access in Block 7."""
+from theme import canvas, box, save, text, tint, SKY, RED, GRAY, INK
+from matplotlib.patches import Polygon
+
+
+LENGTH = 1000
+CAPACITY = 128
+FULL, VALID = divmod(LENGTH, CAPACITY)
+EXCESS = CAPACITY - VALID
+LEFT, RIGHT = 128, 1792
+
+
+def overview(ax):
+    width = (RIGHT - LEFT) / (FULL + 1)
+    start = LEFT + FULL * width
+    stop = start + width * VALID / CAPACITY
+    y, h = 334, 100
+    text(ax, (LEFT + start) / 2, 222, f"{FULL} × {CAPACITY} = {FULL * CAPACITY}",
+         36, ha="center", role="code")
+    ax.plot([LEFT, LEFT, start - 4, start - 4], [310, 288, 288, 310], color=GRAY, lw=2)
+    text(ax, (start + RIGHT) / 2, 248, f"Block `{FULL}`", 34, ha="center")
+    for i in range(FULL):
+        x = LEFT + i * width
+        box(ax, x, y, width - 6, h, tint(SKY, 0.69), SKY, radius=3, lw=0)
+        text(ax, x + width / 2, y + h / 2, f"Block `{i}`", 29, ha="center", va="center")
+    box(ax, start, y, stop - start, h, SKY, SKY, radius=0, lw=0)
+    box(ax, stop, y, RIGHT - stop, h, RED, RED, radius=0, lw=0)
+    # Expand the last 128 slots, preserving the boundary at 104 / 128.
+    split = LEFT + (RIGHT - LEFT) * VALID / CAPACITY
+    for a, b, c, d, color in [(start, stop, split, LEFT, SKY),
+                               (stop, RIGHT, RIGHT, split, RED)]:
+        ax.add_patch(Polygon([(a, y + h), (b, y + h), (c, 564), (d, 564)],
+                             facecolor=tint(color, 0.82), edgecolor="none"))
+
+
+def detail(ax):
+    rows = 8
+    columns = CAPACITY // rows
+    pitch = (RIGHT - LEFT) / columns
+    for i in range(CAPACITY):
+        col, row = divmod(i, rows)
+        x, y = LEFT + col * pitch, 564 + row * 40
+        color = SKY if i < VALID else RED
+        tile = box(ax, x + 2, y, pitch - 4, 36, color, color, radius=3, lw=0)
+        tile.set_gid(f"slot-{FULL * CAPACITY + i}")
+        if i >= VALID:
+            cx = x + pitch / 2
+            for sign in (-1, 1):
+                ax.plot([cx - 8, cx + 8], [y + 18 - sign * 8, y + 18 + sign * 8],
+                        color="white", lw=2.3, solid_capstyle="round")
+
+    split = LEFT + (RIGHT - LEFT) * VALID / CAPACITY
+    for start, end, label, indices, color in [
+        (LEFT, split, f"`{VALID}` 个有效元素", f"[{FULL * CAPACITY}, {LENGTH})", INK),
+        (split, RIGHT, f"`{EXCESS}` 个越界位置", f"[{LENGTH}, {(FULL + 1) * CAPACITY})", RED),
+    ]:
+        cx = (start + end) / 2
+        ax.plot([start + 3, start + 3, end - 3, end - 3], [896, 912, 912, 896],
+                lw=2, color=color)
+        text(ax, cx, 928, label, 34, color, ha="center")
+        text(ax, cx, 977, indices, 30, color, ha="center", role="code")
 
 
 def main():
-    fig, ax = canvas("向量加尾块切分示意：1000 个元素与 8 个逻辑 Block",
-                     "Vector Add Partitioning: 1,000 Elements Across 8 Logical Blocks")
-
-    bilingual(ax, 960, 212,
-              "目标计算：z[i] = x[i] + y[i]（0 ≤ i < 1000）· 每块最多处理 128 个元素",
-              "z[i] = x[i] + y[i], 0 <= i < 1000 · Max 128 elements per Block",
-              INK, size=22)
-
-    x0, y0, h, bw = 96, 376, 148, 216
-    for b in range(7):
-        bx = x0 + b * bw
-        box(ax, bx, y0, bw, h, BLUE_LIGHT, SKY, radius=0, lw=1.6)
-        bilingual_in_box(ax, bx, y0, bw, h, f"Block {b}", "128", INK, size=23)
-
-    # Block 7: 104 valid elements + 24 out-of-bounds tail positions
-    x7 = x0 + 7 * bw
-    vw = bw * 104 / 128
-    rw = bw - vw
-    box(ax, x7, y0, vw, h, SKY, SKY, radius=0, lw=1.6)
-    bilingual_in_box(ax, x7, y0, vw, h, "Block 7", "104", "white", size=22)
-    pad = box(ax, x7 + vw, y0, rw, h, RED_LIGHT, RED, radius=0, lw=2.0)
-    pad.set_linestyle((0, (4, 3)))
-    text(ax, x7 + vw + rw / 2, y0 + h / 2, "24", 18, RED, ha="center", va="center")
-
-    # Callout for the 24 out-of-bounds slots
-    pad_cx = x7 + vw + rw / 2
-    bilingual(ax, 1730, 290, "越界风险：多出 24 个", "24 out-of-bounds", RED, size=19)
-    arrow(ax, [(pad_cx, 352), (pad_cx, 374)], RED)
-
-    # Clean index axis below the bar
-    axis_y = y0 + h + 18
-    ax.plot([x0, x0 + 8 * bw], [axis_y, axis_y], color=GRAY, lw=1.4)
-    for b in range(8):
-        tx = x0 + b * bw
-        ax.plot([tx, tx], [axis_y, axis_y + 10], color=GRAY, lw=1.4)
-        text(ax, tx, axis_y + 16, str(b * 128), 19, GRAY, ha="center")
-
-    # Stagger 1000 (red) and 1024 (gray) so they never touch
-    x_1000 = x7 + vw
-    x_1024 = x0 + 8 * bw
-    ax.plot([x_1000, x_1000], [axis_y, axis_y + 12], color=RED, lw=2.0)
-    text(ax, x_1000 - 4, axis_y + 16, "1000", 20, RED, ha="right")
-    ax.plot([x_1024, x_1024], [axis_y, axis_y + 42], color=GRAY, lw=1.4)
-    text(ax, x_1024, axis_y + 48, "1024", 18, GRAY, ha="center")
-
-    # Two summary cards
-    box(ax, 96, 650, 826, 212, BLUE_LIGHT, SKY, radius=12, lw=1.6)
-    bilingual_in_box(ax, 96, 650, 826, 212,
-                     "常规块（Block 0–6）：7 × 128 = 896 个元素",
-                     "Range [128b, 128(b+1)) · Full 128 elements",
-                     INK, size=22)
-
-    box(ax, 966, 650, 858, 212, RED_LIGHT, RED, radius=12, lw=1.6)
-    bilingual_in_box(ax, 966, 650, 858, 212,
-                     "尾块（Block 7）：仅剩 1000 − 896 = 104 个有效元素",
-                     "Launch 8 sets count only; clamp tail inside kernel",
-                     RED, size=21)
-
-    bilingual(ax, 960, 956,
-              "概念示意（未执行向量加实验）；引出第 02 篇硬件数据流与第 03 篇向量加搬运实现",
-              "Conceptual illustration (not an executed lab); leads into Articles 02–03",
-              GRAY, size=19)
+    fig, ax = canvas("向量加的最后一个 Block 还剩多少元素？",
+                     "Vector Addition · 1,000 Elements in Blocks of up to 128")
+    overview(ax)
+    detail(ax)
     save(fig, __file__)
 
 

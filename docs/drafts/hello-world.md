@@ -16,7 +16,7 @@ last_edit_time: 2026-12-23
 description: 从无卡电脑和云端真机上相同的八行打印出发，在 AArch64 程序中找到 Device ELF，沿着 Host 的发射与同步调用，辨认 CPU、SIM 和 NPU 各自执行的代码。
 ---
 
-# 没有昇腾 NPU，真的能写出第一个 Kernel 吗？
+没有昇腾 NPU，真的能写出第一个 Kernel 吗？
 
 答案是可以的。在一台没有昇腾硬件的电脑上，分别用 CPU 调试和 SIM 仿真两种模式，在 WSL2 的 Linux 环境里跑通了 Ascend C 的 Hello World。两份日志里都有这样一行输出。
 
@@ -57,7 +57,7 @@ hello_world<<<8, 0, stream>>>();
 
 ![Host 提交 Kernel 与一般算子的内存传输路径](../assets/figures/gen/01-fig1-cpu-npu-dataflow.png)
 
-*图 1　先看从 Host 发往 Device 的任务提交箭头。内存之间的箭头表示一般算子的张量传输，本例没有输入输出张量。图中用 4 个耦合架构的 AI Core 示意 NPU 内部结构，实际硬件的布局和核数不能从图中读出，也不能把画出的核与 8 个逻辑 Block 一一配对。*
+*图 1　虚线表示 Host 提交任务，内存之间的实线表示一般算子的张量传输。本例没有输入输出张量。图中以耦合架构为例，N 是最后一个 AI Core 的编号。实际核数、布局以及 8 个逻辑 Block 如何分配到核上，都无法从图中推断。*
 
 现在有了一个具体的矛盾。两段代码写在同一个 `.cpp` 文件里，一段要让 CPU 看得懂，一段要让 NPU 看得懂。两种处理器用的指令集不同，为什么构建之后只要启动一个 `demo`？
 
@@ -133,9 +133,9 @@ ELF 里不同用途的内容分放在不同的节（Section）中。`.text` 通�
 
 在 `demo` 的节表中，同一个节的 `Off` 一栏是 `0x32f00`，`Address` 一栏则是 `0x62f00`。后者是链接时给这个节安排的虚拟地址。设本次装载偏移为 `B`，按 [`demo` 的动态重定位记录](../../lab/hello_world/report/npu-build-hello-world-analysis.md#62-demo-中的指针与长度)推算，指针的值应为 `B + 0x62f00`。这是 Host 进程中 Device ELF 的起点，不是 NPU 执行时的指令地址。
 
-![外层 Host ELF 嵌套 Device ELF 与链接前后对照](../assets/figures/gen/01-fig2-elf-fatbin-reloc.png)
+![Host ELF 中的 hello_world 占 64 字节，内嵌的 hello_world() 占 2160 字节。Host 的 .data 通过重定位和长度定位整份 Device ELF](../assets/figures/gen/01-fig2-elf-fatbin-reloc.png)
 
-*图 2　云端 NPU 构建产物的嵌套结构与链接前后对照。虚线双向箭头表示两次提取的 7152 字节逐字节一致；离线提取按文件偏移（`Off`），进程访问按加载后虚拟地址（`B + 0x62f00`），后者由重定位记录推导，未读取进程内存。*
+*图 2　Host 发射任务时取的是外层 `hello_world`（64 字节）的地址，Device 执行的是内层 `hello_world()`（2160 字节）。两份文件中的 `fatbinDataPtr` 都是零。红色虚线指向重定位目标，灰色双向箭头标出 `fatbinDataLength` 覆盖的整份 Device ELF（7152 字节）。图中仅选取部分内容，未按比例绘制。*
 
 到这里，开头那个看起来矛盾的现象就解释通了：我们只启动了一个 Host 程序，它里面已经带着另一种处理器要用的代码。可文件放在那里，一行 Hello World 也不会自己打印出来。接下来回到 `main()`，看这份程序怎样被用起来。
 
@@ -177,9 +177,9 @@ hello_world<<<8, 0, stream>>>();
 
 第二行里的 `ret=0` 表示[流同步](../../knowledge/heterogeneous_execution/host_and_device.md)成功返回。到这个位置，Host 才能据此确认之前提交到**这条流**的任务已经完成。若程序还有其他独立的流，这次同步并没有替它们作保证。样例随后销毁流、重置 Device 并结束 ACL 环境。
 
-![Host 提交任务、等待 Stream 完成并清理资源](../assets/figures/gen/01-fig3-host-kernel.png)
+![Host 启动调用返回后等待流同步，Device 完成核函数执行，随后流同步成功返回](../assets/figures/gen/01-fig3-host-kernel.png)
 
-*图 3　上方是 Host 的控制流程，下方是这次提交的 Kernel。两条轨道表示执行依赖，条长不代表实测时间。图中把 8 个 Block 合画成一个任务，未给出它们的执行顺序。*
+*图 3　启动调用返回（①）时，Kernel 可能仍在执行。图中，Device 在 Host 等待期间完成了这次 Kernel（②）。流同步成功返回（③，`ret=0`）后，Host 才能据此确认这条流上此前提交的任务已完成。条长不代表实测耗时，8 个逻辑 Block 的排列不表示执行顺序或物理核映射。*
 
 ## 为什么流都销毁了，才看见 Hello World？
 
@@ -254,9 +254,9 @@ PC: 0x1154a004   Binary: 0x077b0010   MOVK
 
 从这里读出四个字节 `10 00 7b 07`。这份 ELF 采用小端序，地址最低处的 `10` 是这个数的最低字节。把四个字节读成一个 32 位数，得到 `0x077b0010`，和日志第二行对上了。
 
-![SIM 指令日志与 Device ELF 小端序逐字节映射](../assets/figures/gen/01-fig5-sim-pc-elf-mapping.png)
+![文件偏移 0xec 起的四个字节 10 00 7b 07 按小端序读为 0x077b0010](../assets/figures/gen/01-fig5-sim-pc-elf-mapping.png)
 
-*图 5　以 `core0.veccore0.instr_log.dump` 前两条记录为例，按 `PC` 偏移映射回 `obj.bin` 的 `.text` 字节并按小端序反读。8 份非空日志合计 2296 条记录全部匹配，去重覆盖 540 个四字节位置中的 287 个；云端未采集真机指令轨迹。*
+*图 5　以 `core0.veccore0.instr_log.dump` 的前两条记录为例。上排按地址递增列出 `obj.bin` 中的字节，下排是第二条记录的 `Binary`。顺着红色带看，最低地址处的 `10` 对应机器码最右侧的字节。云端未采集真机指令轨迹。*
 
 接着对每条记录都按地址差去找。这样即使程序发生跳转，也能找到它应当对应的位置。八份日志各有 287 条，合计 **2296 条记录全部匹配**。注意，多个 Block 会经过相同的代码位置；把重复地址去掉，2160 字节的代码节里共有 540 个四字节位置，这次实际对上了其中的 287 个。
 
@@ -296,7 +296,7 @@ $$
 
 ![向量加尾块切分示意：1000 个元素与 8 个逻辑 Block](../assets/figures/gen/01-fig6-vector-add-tail.png)
 
-*图 6　向量加尾块切分概念示意（未执行向量加实验）。前 7 个 Block 各占满 128 个元素，Block 7 仅剩 104 个有效元素，虚线标出若不加边界控制会多处理的 24 个越界位置。*
+*图 6　上方按每块最多 128 个元素切分。下方放大 Block 7，每格代表一个位置。蓝色的 104 格对应下标 896 到 999，打叉的 24 格表示按整块长度处理时会越界的位置。这里只做切分推演，未执行向量加实验。*
 
 即使分好了工，这 104 对输入又在哪里？假设数据最初在 Host 内存里，结果最后也要交给 Host 检查。Host 需要准备 Device 缓冲区，安排输入传输；轮到第 7 号 Block 时，它要怎样把自己负责的那段数据送到计算单元，又怎样写回结果？等到 Host 要逐项核对答案时，还得确认结果已经拷回。
 

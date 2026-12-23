@@ -63,7 +63,7 @@ def roofs(fig, cube_only):
 
 
 def render(index, script):
-    fig, ax = canvas(*TITLES[index-1])
+    fig, ax = canvas(*TITLES[index-1], legacy=True)
     if index == 1:
         for i,(a,b) in enumerate(zip([1,2,3,4],[4,1,5,2])):
             x = 410+i*320
