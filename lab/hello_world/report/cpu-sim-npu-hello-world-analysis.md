@@ -233,7 +233,13 @@ CPU 与 SIM 的内层 ELF 大小相差 121224 字节（128376 − 7152），其�
 
 ## 4. Host 侧的内核发射调用
 
-本次在 WSL2 上使用 CANN 附带的 LLVM 15.0.5 反汇编三份 `demo`。SIM 和 NPU 另用 `llvm-objdump -drC` 检查目标文件中的调用与重定位。CPU 补用 GNU objdump 核对本机函数和 PLT 入口。下面的脚本批量导出后续分析所需的反汇编日志：三份 `demo` 存为 `host-disasm.log`，SIM 和 NPU 的 `.o` 带重定位信息存为 `object-disasm.log`，CPU 模式的 `demo` 另用 GNU objdump 存为 `host-gnu.log`。
+本次在 WSL2 上使用 CANN 附带的 LLVM 15.0.5 反汇编三份 `demo`。SIM 和 NPU 另用 `llvm-objdump -drC` 检查目标文件中的调用与重定位。CPU 补用 GNU objdump 核对本机函数和 PLT 入口。
+
+下面的脚本批量导出后续分析所需的反汇编日志：
+
+- 三份 `demo` 存为 `host-disasm.log`；
+- SIM 和 NPU 的 `.o` 带重定位信息存为 `object-disasm.log`；
+- CPU 模式的 `demo` 另用 GNU objdump 存为 `host-gnu.log`。
 
 ```bash
 source "$HOME/Ascend/cann/set_env.sh"
@@ -251,7 +257,7 @@ done
 objdump -dC --no-show-raw-insn results/cpu-build/build/demo > results/cpu-build-extra/host-gnu.log
 ```
 
-三份可执行文件的反汇编分别保存在各自的 `host-disasm.log` 中。下文 CPU 引用 `host-gnu.log`，SIM 和 NPU 引用各自的 `object-disasm.log`。前者记录可执行文件中的地址，后两者记录目标文件中的节内偏移。
+下文 CPU 引用 `host-gnu.log`，SIM 和 NPU 引用各自的 `object-disasm.log`。前者记录可执行文件中的地址，后两者记录目标文件中的节内偏移。
 
 ### 4.1 CPU 模式的本机函数调用
 
