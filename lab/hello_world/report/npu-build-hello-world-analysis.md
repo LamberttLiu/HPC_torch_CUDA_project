@@ -1,21 +1,21 @@
 ---
 experiment_time: 2026-11-21
-last_edit_time: 2026-12-23
+last_edit_time: 2026-12-24
 description: 记录 Ascend C Hello World 在云端 NPU 上的构建和运行结果，以及在本地对目标文件和可执行文件所做的静态分析。
-conclusion: 云端 NPU 上手动执行和脚本运行均通过 Stream 同步，8 个逻辑 Block 各打印一次 Hello World。毕昇在编译阶段已将完整的 Device ELF 嵌入 Host 目标文件。链接后，设备程序的文件偏移从 0x700 变为 0x32f00，7152 字节的内容逐字节一致。
+conclusion: 在云端 NPU 上，手动执行和脚本运行的 Stream 同步均成功，8 个逻辑 Block 各打印一次 Hello World。毕昇在编译阶段已将完整的 Device ELF 嵌入 Host 目标文件。链接后，Device ELF 的文件偏移从 0x700 变为 0x32f00，7152 字节的内容逐字节一致。
 ---
 # Ascend C Hello World 的 NPU 构建与产物分析
 
-本次实验在云端以 NPU 模式构建并运行 Ascend C Hello World，核对 8 个逻辑 Block 的打印结果。产物回传后，在本地对比 `hello_world.cpp.o` 和 `demo`，检查 Host 侧对设备程序的引用，并提取两份内嵌的 Device ELF 做逐字节比较。
+本次实验在云端以 NPU 模式构建并运行 Ascend C Hello World，核对 8 个逻辑 Block 的打印结果。产物回传后，在本地对比 Host 目标文件 `hello_world.cpp.o` 和可执行文件 `demo`，检查 Host 如何引用 Device ELF，并提取两份 Device ELF 做逐字节比较。
 
 ## 0. 实验环境与数据来源
 
 云端仓库根目录为 `/mnt/workspace/ai-kernel-101`。实验使用 [hello_world.cpp](../src/hello_world.cpp)、[CMakeLists.txt](../src/CMakeLists.txt) 和 [npu-build.sh](../npu-build.sh)。
 
-- 云端运行日期为 2026-11-21，Host 架构为 `aarch64`，实际 NPU 型号未记录。
+- 云端运行日期为 2026-11-21，Host 架构为 AArch64，实际 NPU 型号未记录。
 - 云端脚本加载 `/home/developer/Ascend/cann/set_env.sh`。
 - 配置与构建日志中的路径分别标明 CANN 9.1.0 和 CMake 3.20.5。编译目标为 `dav-2201`。
-- 本地静态分析环境为 WSL2（x86_64），使用 GNU readelf 2.42。
+- 本地静态分析环境为 WSL2（x86-64），使用 GNU readelf 2.42。
 
 本地记录位于 `lab/hello_world/results/`。整理时按云端归档 `npu-build.tar.gz` 的文件清单核对，29 个原始文件保存在 `npu-build/`，提取的二进制和分析日志保存在 `npu-build-extra/`。
 
@@ -78,11 +78,11 @@ nl -ba lab/hello_world/results/npu-build/build.log | sed -n '11,17p'
 
 第 12 行将 `hello_world.cpp` 编译为 `hello_world.cpp.o`。第 14–15 行通过 `link.txt` 将该目标文件链接成 `demo`。第 17 行报告构建完成。日志记录了两次毕昇调用，未列出编译器内部的子命令和中间产物。
 
-构建生成 `demo` 后，下一步在云端执行该程序，确认内核能够按预期完成 8 个逻辑 Block 的打印与流同步。
+构建生成 `demo` 后，在云端执行该程序，分别核对 8 个逻辑 Block 的打印结果和 Host 调用 `aclrtSynchronizeStream` 的返回值。
 
 ## 2. 云端运行记录
 
-Host 执行 `hello_world<<<8, 0, stream>>>()`，内核打印 `GetBlockIdx()` 和 `GetBlockNum()` 的返回值。以下分别记录手动执行和脚本运行时的输出。
+Host 通过 `hello_world<<<8, 0, stream>>>()` 发射 Kernel。Kernel 在每个逻辑 Block 中打印 `GetBlockIdx()` 和 `GetBlockNum()` 的返回值。以下分别记录手动执行和脚本运行的输出。
 
 ### 2.1 手动执行
 
@@ -211,7 +211,7 @@ cat "$build/CMakeFiles/demo.dir/link.txt"
 
 该命令与 `build.log` 第 15 行一致，显式输入只有 `CMakeFiles/demo.dir/hello_world.cpp.o`，相对路径以云端 `build/` 为基准。
 
-至此可以确认，构建过程只包含“编译单个 `.o`”和“链接生成 `demo`”两步，且 `link.txt` 中未显式列出任何运行库。接下来从外层 ELF 的文件类型、符号表和动态依赖入手，看毕昇在这两步里为 Host 侧生成并补入了哪些内容。
+构建日志记录了毕昇的编译和链接命令，`link.txt` 中未显式列出库选项。下面核对链接前后两份 Host 侧 ELF 的文件类型、符号表和动态依赖。
 
 ## 4. Host ELF 类型、符号与动态依赖
 
@@ -249,18 +249,18 @@ File: lab/hello_world/results/npu-build/build/demo
   Entry point address:               0x27250
 ```
 
-两份文件均为小端 ELF64，目标机器为 AArch64。`hello_world.cpp.o` 的类型为 `REL`，`demo` 的类型为 `DYN`，`readelf` 将其标为 `Position-Independent Executable file`。
+两份文件均为小端 ELF64，目标机器为 AArch64。`hello_world.cpp.o` 的类型为 `REL`，`demo` 的类型为 `DYN`，`readelf` 将其标为位置无关可执行文件（`Position-Independent Executable file`，PIE）。
 
 ### 4.2 链接前后的符号表
 
-分别执行 `nm -C`，摘录程序入口、内核发射、二进制加载以及 `fatbinData` 相关符号。
+分别执行 `nm -C`，摘录与程序入口、Kernel 发射、Device 二进制加载和 `fatbinData` 相关的符号。
 
 > [!NOTE]
 > `nm` 用于列出目标文件、库或可执行文件中的符号表。
 > 
 > `-C`（`--demangle`）会把 C++ 修饰名还原为可读名称。输出每行依次是符号地址、类型字母和符号名。
 > 
-> 其中 `U` 表示未定义符号（需链接或运行时解析），`T`/`t` 表示全局/局部代码段符号，`d` 表示局部已初始化数据符号。这里先用 `nm -C` 快速对比链接前后符号的解析状态，后续定位节号（`Ndx`）、大小和重定位时再配合 `readelf`。
+> 其中 `U` 表示未定义符号（需在链接或程序执行期间解析），`T`/`t` 表示全局/局部代码节符号，`d` 表示局部已初始化数据符号。这里先用 `nm -C` 快速对比链接前后符号的解析状态，后续定位节号（`Ndx`）、大小和重定位（relocation）记录时再配合 `readelf`。
 
 ```bash
 nm -C lab/hello_world/results/npu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o
@@ -303,11 +303,11 @@ nm -C lab/hello_world/results/npu-build/build/demo
 
 `AscendGetFuncFromBinary` 和 `AscendLaunchKernelWithHostArgs` 在 `.o` 中均为未定义符号（`U`），链接后在 `demo` 中均有本地代码定义（`t`）。`aclInit`、`aclrtBinaryLoadFromData`、`aclrtGetFuncBySymbol` 和 `aclrtLaunchKernelWithHostArgs` 在两份文件中均为 `U`。
 
-这说明链接阶段已经把 `AscendGetFuncFromBinary`、`AscendLaunchKernelWithHostArgs` 等包装函数静态链入了 `demo` 内部，而 `aclInit`、`aclrtBinaryLoadFromData` 等底层 ACL 接口仍留到运行时由动态库解析。
+链接后，`demo` 已包含这两个包装函数的实现。`aclInit`、`aclrtBinaryLoadFromData` 等 ACL 接口仍需由动态链接器解析。
 
 ### 4.3 PIE 标志和直接依赖
 
-接着查看 `demo` 的动态节，确认上述未定义符号对应哪些共享库，并核对 PIE 标志与初始化数组。以下从 `$extra/dynamic.log` 摘出全部 `NEEDED`、`FLAGS_1` 和初始化数组条目。
+接着查看 `demo` 的动态节，检查程序直接依赖的共享库（shared library），并核对 PIE 标志与初始化数组。以下从 `$extra/dynamic.log` 摘出全部 `NEEDED`、`FLAGS_1` 和初始化数组条目。
 
 ```bash
 $ readelf -W -d "$demo"
@@ -332,13 +332,13 @@ Dynamic section at offset 0x32b40 contains 37 entries:
 
 `DT_FLAGS_1` 设置了 `DF_1_PIE`，确认 `demo` 是 PIE。入口地址 `0x27250` 与 `nm` 中的 `_start` 一致。
 
-`link.txt` 只显式列出 `hello_world.cpp.o`。`demo` 的动态节含 12 项 `NEEDED`，其中包括 `libascendcl.so`、`libruntime.so`、`libc.so.6` 和 `libstdc++.so.6`。本次未跟踪运行时的符号绑定。
+`link.txt` 只显式列出 `hello_world.cpp.o`。`demo` 的动态节含 12 项 `NEEDED`，其中包括 `libascendcl.so`、运行时（runtime）库 `libruntime.so`、`libc.so.6` 和 `libstdc++.so.6`。本次未跟踪程序执行期间的符号绑定。
 
-可见即使 `link.txt` 未显式指定库选项，毕昇驱动在链接时仍自动注入了 `libascendcl.so`、`libruntime.so` 等运行库。确认外层 ELF 为 AArch64 程序后，下一步需要追查 NPU 执行的设备代码藏在文件的哪一节，以及 Host 侧通过哪些符号和重定位引用它。
+文件头确认外层 Host ELF 面向 AArch64。接下来检查内层 Device ELF 在 Host 文件中的位置，以及 Host 对它的引用。
 
 ## 5. 目标文件中的 Device ELF 与 Host 引用
 
-前面在符号表中已经看到 `fatbinData`、`fatbinDataPtr` 和 `fatbinDataLength`。本节通过节表、符号位置和重定位记录，把内嵌设备二进制与 Host 侧对它的引用逐一对应起来。
+本节对照节表、符号表和重定位记录，检查 `fatbinData`、`fatbinDataPtr` 和 `fatbinDataLength` 分别如何标记或引用内嵌的 Device 二进制。
 
 ### 5.1 链接前后的节表
 
@@ -400,7 +400,7 @@ $ readelf -W -s -C "$obj"
     57: 00000000000003bc   660 FUNC    GLOBAL DEFAULT    1 main
 ```
 
-`main` 和 `hello_world` 均位于外层目标文件的第 1 节 `.text`，其中 `hello_world` 占 64 字节。`fatbinData` 位于第 3 节 `.aicore_binary` 起点，指针和长度位于第 5 节 `.data`。按节表的 `Off` 和符号表的 `Value` 计算文件偏移如下。
+`main` 和 `hello_world` 均位于 Host 侧外层目标文件的第 1 节 `.text`，其中 `hello_world` 占 64 字节。`fatbinData` 位于第 3 节 `.aicore_binary` 起点，指针和长度位于第 5 节 `.data`。按节表的 `Off` 和符号表的 `Value` 计算文件偏移如下。
 
 | 符号 | 所在节 | 文件偏移 |
 | --- | --- | --- |
@@ -438,7 +438,7 @@ Hex dump of section '.data':
 
 `__aicore_rel_rec` 在节内偏移 `0x8` 处引用 `__aicore_rel_binary` 起点。`.init_array` 的第一个条目引用 `.text + 0x668`，与 `cceModuleCtor` 的位置一致。
 
-在目标文件中，`fatbinDataPtr` 的指针位仍是全零，仅靠重定位记录指向 `.aicore_binary`。链接成 PIE 可执行文件 `demo` 后，该节的文件偏移已经变化，下一节继续追踪加载段和动态重定位，看进程装载时如何把这个指针修正到位。
+在目标文件中，`fatbinDataPtr` 的指针位仍是全零，仅靠重定位记录指向 `.aicore_binary`。链接成 `demo` 后，该节的文件偏移已经变化，下一节继续追踪加载段和动态重定位，看进程装载时如何把这个指针修正到位。
 
 ## 6. 可执行文件的加载段与动态重定位
 
@@ -466,6 +466,17 @@ $ readelf -W -l "$demo"
 
 `INTERP` 指定 `/lib/ld-linux-aarch64.so.1`。`__aicore_rel_binary` 落在只读的 02 段，`.aicore_binary` 和 `.data` 同在可读写的 05 段。用 05 段的 `Offset` 和 `VirtAddr` 换算，`0x32e30 + (0x62f00 - 0x62e30) = 0x32f00`，与 `.aicore_binary` 的文件偏移一致。
 
+```text
+File (Offset)                           Virtual Memory (VirtAddr)
+0x32e30 +-------------------------+     0x62e30 +-------------------------+
+        | Segment 05 start (.data)|  ========>  | Segment 05 start (.data)|
+        |        + 0xd0           |             |        + 0xd0           |
+0x32f00 +-------------------------+     0x62f00 +-------------------------+
+        | .aicore_binary          |  ========>  | .aicore_binary          |
+        +-------------------------+             +-------------------------+
+        (0x32e30 + 0xd0 = 0x32f00)              (0x62f00 - 0x62e30 = 0xd0)
+```
+
 ### 6.2 `demo` 中的指针与长度
 
 确认两节落在同一个可读写加载段后，再检查 `demo` 中的动态重定位记录和 `.data` 内容，看目标文件里的静态重定位被链接器改写成了什么。`$extra/demo-relocations.log` 中有一条加数为 `0x62f00` 的动态重定位记录。以下摘录该条记录和 `$extra/demo-data.log` 中的完整 `.data` 内容。
@@ -487,7 +498,7 @@ Hex dump of section '.data':
 
 **装载地址推导**　设装载偏移为 `B`，按该记录，动态链接器应在 `B + 0x62e48` 写入 `B + 0x62f00`，指向 `.aicore_binary` 的起点。本次没有读取运行中进程的内存。
 
-至此已经把 Host 侧定位 `.aicore_binary` 的引用链（文件偏移、加载段虚拟地址与动态重定位）串通。最后需要把链接前后的 `.aicore_binary` 字节直接提取出来，核对链接是否改动了设备程序，并解析内层文件确认其中包含设备侧的 `hello_world()`。
+以上记录给出了 Host 引用 `.aicore_binary` 的方式。下面提取链接前后该节的内容，逐字节比较两份 Device ELF，并检查其中的 Kernel 符号 `hello_world()`。
 
 ## 7. 提取并检查 Device ELF
 
@@ -542,7 +553,7 @@ __aicore_rel_binary  0a958af6ce008216813ea5e6be330e94a06dadc301184dd9e78625a9e1a
 
 ### 7.2 内层 ELF 与两侧的 `hello_world` 符号
 
-确认两份切片逐字节一致且以 ELF 魔数开头后，以 `obj.bin` 为代表解析内层 ELF，核对其中包含的设备侧内核信息。以下摘录文件头、代码和数据节、内核元数据及函数符号，完整回显见 `$extra/inner-header.log`、`$extra/inner-sections.log` 和 `$extra/inner-symbols.log`。
+两份切片逐字节一致，以下以 `obj.bin` 为代表解析 Device 侧ELF。摘录文件头、代码节、数据节、Kernel 元数据（metadata）及函数符号，完整回显见 `$extra/inner-header.log`、`$extra/inner-sections.log` 和 `$extra/inner-symbols.log`。
 
 ```bash
 $ readelf -h "$extra/obj.bin"
@@ -567,27 +578,52 @@ $ readelf -W -s -C "$extra/obj.bin"
     37: 0000000000000000  2160 FUNC    GLOBAL DEFAULT    1 hello_world()
 ```
 
-GNU readelf 2.42 将内层文件识别为 `EXEC`，`Machine` 显示 `<unknown>: 0x1029`。目标架构 `dav-2201` 取自构建命令。内层 ELF 中同时存在 `.ascend.meta._Z11hello_worldv` 和函数符号 `hello_world()`。
+GNU readelf 2.42 将 Device ELF 识别为 `EXEC`，`Machine` 显示 `<unknown>: 0x1029`。目标架构 `dav-2201` 取自构建命令。Device ELF 中同时存在 `.ascend.meta._Z11hello_worldv` 和函数符号 `hello_world()`。
 
 | 文件 | 函数符号 | 节内位置 | 函数大小 |
 | --- | --- | --- | --- |
-| 外层 `hello_world.cpp.o` | `hello_world` | 外层 `.text + 0x37c` | 64 字节 |
-| 内层 `obj.bin` | `hello_world()` | 内层 `.text + 0` | 2160 字节 |
+| Host 目标文件 `hello_world.cpp.o` | `hello_world` | Host 的 `.text + 0x37c` | 64 字节 |
+| Device ELF `obj.bin` | `hello_world()` | Device 的 `.text + 0` | 2160 字节 |
 
-内层 `.text` 长度为 `0x870`（2160 字节），与 `hello_world()` 的大小一致。`fatbinDataLength` 记录的 7152 字节覆盖整份内层 ELF，包含 `.text`、`.rodata`、`.data` 和元数据等内容。
+Device ELF 的 `.text` 长度为 `0x870`（2160 字节），与 `hello_world()` 的大小一致。`fatbinDataLength` 记录的 7152 字节覆盖整份 Device ELF，包含 `.text`、`.rodata`、`.data` 和元数据等内容。
 
-内层 `.text` 在 `obj.bin` 中的文件偏移为 `0xe8`。按第 5.1 节记录的节偏移计算，内核代码在 `demo` 中的起始文件偏移为 `0x32f00 + 0xe8 = 0x32fe8`。
+Device ELF 的 `.text` 在 `obj.bin` 中的文件偏移为 `0xe8`。按第 5.1 节记录的节偏移计算，Kernel 代码在 `demo` 中的起始文件偏移为 `0x32f00 + 0xe8 = 0x32fe8`。
 
 ## 8. 实验结论与文件位置
 
-本次使用 CANN 9.1.0，以 `dav-2201` 为编译目标，在云端构建并运行了 Hello World。结合两次运行记录和回传的构建产物，得到以下结果。
+本次使用 CANN 9.1.0，以 `dav-2201` 为编译目标，在云端构建并运行了 Hello World。结合两次运行记录和回传的构建产物，得到以下结论。
 
 ### 实验结论
 
-- 手动执行和脚本运行时，`aclrtSynchronizeStream` 均返回 0，Block 0 至 7 各打印一次 Hello World。手动执行时先显示 4–7，再显示 0–3，脚本日志中按 0–7 排列。两次输出的内容一致，显示顺序不同，无法据此确定 Block 的调度顺序和物理核分配。
+- 手动执行和脚本运行的 Stream 同步结果一致，`aclrtSynchronizeStream` 均返回 0，Block 0 至 7 各打印一次 Hello World。手动执行时先显示 4–7，再显示 0–3，脚本日志中按 0–7 排列。两次输出的内容一致，显示顺序不同，无法据此确定 Block 的调度顺序和物理核分配。
 - 毕昇编译生成的 `hello_world.cpp.o` 已同时包含 AArch64 的 Host 代码和完整的 Device ELF。链接成 `demo` 后，`.aicore_binary` 的文件偏移从 `0x700` 变为 `0x32f00`。从两个文件中分别提取该节，长度均为 7152 字节，`cmp` 确认内容逐字节一致。
-- 外层目标文件中的 `hello_world` 占 64 字节，内层 Device ELF 中的 `hello_world()` 占 2160 字节。符号表和重定位记录表明，Host 侧的 `fatbinDataPtr` 引用内层 ELF 的起点，`fatbinDataLength` 记录整份 ELF 的长度，因此该引用范围还包括 ELF 头、数据和内核元数据。
-- 本次未检查毕昇内部的编译步骤，也未读取运行中的进程内存。装载后的指针值由 `demo` 中的动态重定位记录推导得出。设备程序何时注册、何时加载到 NPU，仍需结合读取指针和长度的代码及运行时调用记录确认。
+- Host 目标文件中的 `hello_world` 占 64 字节，Device ELF 中的 Kernel 符号 `hello_world()` 占 2160 字节。符号表和重定位记录表明，`fatbinDataPtr` 引用 Device ELF 的起点，`fatbinDataLength` 记录整份 Device ELF 的长度，覆盖文件头、代码、数据和 Kernel 元数据。
+- 本次未检查毕昇内部的编译步骤，也未读取运行中的进程内存。装载后的指针值由 `demo` 中的动态重定位记录推导得出。要确定 Device 二进制的注册时间和装载到 NPU 的时间，还需检查读取指针和长度的代码，并记录运行时接口的调用时刻。
+
+下图展示链接前后的 Host ELF、内嵌的 Device ELF 和 `demo` 的部分直接依赖。图中的 `UND` 表示未定义符号。
+
+```mermaid
+flowchart TD
+    subgraph A["Host 目标文件 hello_world.cpp.o"]
+        B[".aicore_binary · 文件偏移 0x700<br/>Device ELF · 7152 字节"]
+    end
+
+    subgraph C["Host 可执行文件 demo（PIE）"]
+        I[".aicore_binary · 文件偏移 0x32f00<br/>Device ELF · 7152 字节"]
+        E["Host 函数 · main、hello_world"]
+        F["UND · aclInit<br/>UND · aclrtBinaryLoadFromData<br/>UND · aclrtLaunchKernelWithHostArgs"]
+        D[".dynamic · NEEDED"]
+    end
+
+    A -->|毕昇链接| C
+    D --> K[libascendcl.so]
+    D --> L[libruntime.so]
+
+    style A fill:#e8f1ff,stroke:#2563eb
+    style C fill:#e8f1ff,stroke:#2563eb
+    style B fill:#dcfce7,stroke:#16a34a
+    style I fill:#dcfce7,stroke:#16a34a
+```
 
 ### 文件位置
 

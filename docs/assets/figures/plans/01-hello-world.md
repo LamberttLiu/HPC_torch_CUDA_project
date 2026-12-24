@@ -27,7 +27,7 @@
 
 上下两行按文件偏移排列 Host 的 `.text`、`.data` 和 `.aicore_binary`，只画选定内容，宽度不按比例。红色标记给出 Device ELF 在 `hello_world.cpp.o` 和 `demo` 中的起点，分别为 `0x700` 和 `0x32f00`。蓝色带连接[逐字节一致的两份 Device ELF](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#71-比较链接前后的字节)，内部展开文件头、`.text`、`.rodata` 和 `.ascend.meta`。
 
-- **函数地址**　[Host 发射任务](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#43-sim-与-npu-的内核发射及注册调用)时取外层 `hello_world` 的地址，Device 执行内层 `hello_world()`。[两个符号](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#72-内层-elf-与两侧的-hello_world-符号)分别占 64 和 2160 字节。用 `readelf -WsC demo` 复核云端产物，外层函数仍占 64 字节。
+- **函数地址**　[Host 发射任务](../../../../lab/hello_world/README.md#host-发射点)时取外层 `hello_world` 的地址，Device 执行内层 `hello_world()`。[两个符号](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#72-内层-elf-与两侧的-hello_world-符号)分别占 64 和 2160 字节。用 `readelf -WsC demo` 复核云端产物，外层函数仍占 64 字节。
 - **指针与长度**　[目标文件](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#53-data-内容与重定位记录)和[可执行文件](../../../../lab/hello_world/report/npu-build-hello-world-analysis.md#62-demo-中的指针与长度)中的 `fatbinDataPtr` 均为零。红色虚线指向重定位目标，灰色双向箭头标出 `fatbinDataLength` 覆盖的全部 7152 字节。装载后指针 `B + 0x62f00` 由重定位记录推导，未读取进程内存。
 
 ## 图 3　从 Host 到 Device 的异步执行路径
@@ -42,14 +42,14 @@ Host 和 Device 流各用两条细直线界定，任务框等高。上方用垂�
 
 从 `hello_world.cpp` 分出三条构建路径。三个灰色 `demo` 框都画出 Host 的 `.text` 和内嵌 Device ELF。蓝色区域标出打印逻辑所在的位置，箭头指向执行它的处理器或仿真模型。
 
-- **CPU**　[打印逻辑由 Host 本机函数执行](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#41-cpu-模式的本机函数调用)。图中保留 128376 字节的内嵌 Device ELF，箭头从 Host 的 `.text` 引出。
-- **SIM 与 NPU**　[两份 Device ELF](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#32-内嵌二进制的提取和比较)各占 7152 字节，逐字节一致。箭头从 Device ELF 分别指向 Host CPU 内的仿真模型和云端的物理 NPU。CPU 和 SIM 共用本地 WSL2 无卡环境框，NPU 单列在云端真机环境框中。
+- **CPU**　[打印逻辑由 Host 本机函数执行](../../../../lab/hello_world/report/cpu-build-hello-world-analysis.md#22-发射点与本机函数)。图中保留 128376 字节的内嵌 Device ELF，箭头从 Host 的 `.text` 引出。
+- **SIM 与 NPU**　[两份 Device ELF](../../../../lab/hello_world/README.md#内嵌的-device-elf)各占 7152 字节，逐字节一致。箭头从 Device ELF 分别指向 Host CPU 内的仿真模型和云端的物理 NPU。CPU 和 SIM 共用本地 WSL2 无卡环境框，NPU 单列在云端真机环境框中。
 
-架构和字节数仅对应[本次三模式对照实验](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md)（CANN 9.1.0，`dav-2201`）。底部列出各模式的用途。本次只检查功能和执行路径，未测量 Kernel 性能，也未采集真机指令轨迹。
+架构和字节数仅对应[本次三模式对照实验](../../../../lab/hello_world/README.md)（CANN 9.1.0，`dav-2201`）。底部列出各模式的用途。本次只检查功能和执行路径，未测量 Kernel 性能，也未采集真机指令轨迹。
 
 ## 图 5　从 Device ELF 到 SIM 日志：一条指令的对应关系
 
-取 [SIM 指令日志](../../../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#52-指令地址与内层代码的对应关系) `core0.veccore0.instr_log.dump` 的前两条记录。顶部将 PC 与文件偏移上下对齐，用虚线连接对应位置。假设首条 PC `0x1154a000` 对应 `obj.bin` 的 `.text` 起点 `0xe8`，第二条 PC `0x1154a004` 对应文件偏移 `0xe8 + 4 = 0xec`。
+取 [SIM 指令日志](../../../../lab/hello_world/report/sim-build-hello-world-analysis.md#42-从指令地址换算文件偏移) `core0.veccore0.instr_log.dump` 的前两条记录。顶部将 PC 与文件偏移上下对齐，用虚线连接对应位置。假设首条 PC `0x1154a000` 对应 `obj.bin` 的 `.text` 起点 `0xe8`，第二条 PC `0x1154a004` 对应文件偏移 `0xe8 + 4 = 0xec`。
 
 在 `.text` 中用天蓝色标出第二条指令，放大偏移 `0xec` 至 `0xef` 的四个字节 `10 00 7b 07`。四条色带连接文件中的字节和小端序读数中的对应位置。红色色带从最低地址处的 `10` 连到最右侧的最低有效字节（LSB）。
 

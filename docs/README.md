@@ -8,7 +8,7 @@
 
 | 篇次  | 文章                                                            | 写作阶段               | 实验证据                                                                                                                                                         |
 | --- | ------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 01  | [一个 Ascend C Kernel，是怎样从源码运行到 NPU 上的？](drafts/hello-world.md) | 初稿完成，配图已完成，待发布审核 | [NPU 构建与产物分析](../lab/hello_world/report/npu-build-hello-world-analysis.md)、[CPU、SIM 与 NPU 对比](../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md) |
+| 01  | [一个 Ascend C Kernel，是怎样从源码运行到 NPU 上的？](drafts/hello-world.md) | 初稿完成，配图已完成，待发布审核 | [CPU 调试](../lab/hello_world/report/cpu-build-hello-world-analysis.md)、[SIM 指令比对](../lab/hello_world/report/sim-build-hello-world-analysis.md)、[NPU 构建与产物分析](../lab/hello_world/report/npu-build-hello-world-analysis.md)、[CPU、SIM 与 NPU 对比](../lab/hello_world/README.md) |
 
 # 撰写流程阶段
 

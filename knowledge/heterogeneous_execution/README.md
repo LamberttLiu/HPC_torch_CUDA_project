@@ -19,7 +19,7 @@
 
 ## 实验依据与适用范围
 
-本组笔记基于两份实验报告提炼：[云端 NPU 构建与产物分析](../../lab/hello_world/report/npu-build-hello-world-analysis.md)记录了从目标文件定位和提取 Device ELF 的过程；[CPU、SIM 与 NPU 对比实验](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md)补充了三种模式的编译、链接、Host 反汇编和 SIM 指令比对。
+本组笔记的实验依据见 [Hello World 三种运行模式对比](../../lab/hello_world/README.md)。[CPU 报告](../../lab/hello_world/report/cpu-build-hello-world-analysis.md)追踪本机函数调用和进程分工，[SIM 报告](../../lab/hello_world/report/sim-build-hello-world-analysis.md)逐条比对仿真指令与 Device ELF，[NPU 报告](../../lab/hello_world/report/npu-build-hello-world-analysis.md)记录云端运行和构建产物分析。
 
 两份实验均使用 CANN 9.1.0，编译目标为 `dav-2201`；本地 CPU 和 SIM 共用 x86-64 Host，云端 NPU 的 Host 为 AArch64，实际 NPU 型号未记录。笔记中的节名、编译器生成的函数名和示例数值来自这组样例。对新算子可复用的是机制模型与核对方法，具体布局与执行路径需要用相应产物确认。
 

@@ -1836,8 +1836,8 @@ z
     </g>
    </g>
    <g id="text_3">
-    <!-- AI Kernel 101 | From Hello World to FlashAttention in Ascend C @LambertLiu -->
-    <g style="fill: #cfd3d7" transform="translate(410.23125 29.811642) scale(0.1296 -0.1296)">
+    <!-- AI Kernel 101 | From Hello World to FlashAttention in Ascend C @LamberttLiu -->
+    <g style="fill: #cfd3d7" transform="translate(406.434375 29.811642) scale(0.1296 -0.1296)">
      <defs>
       <path id="CascadiaCode-Regular-1" d="M 141 0
 L 1422 4438
@@ -2471,14 +2471,15 @@ z
      <use xlink:href="#CascadiaCode-Regular-108" transform="translate(3984.375 0)"/>
      <use xlink:href="#CascadiaCode-Regular-17e" transform="translate(4042.96875 0)"/>
      <use xlink:href="#CascadiaCode-Regular-18c" transform="translate(4101.5625 0)"/>
-     <use xlink:href="#CascadiaCode-Regular-65" transform="translate(4160.15625 0)"/>
-     <use xlink:href="#CascadiaCode-Regular-12f" transform="translate(4218.75 0)"/>
-     <use xlink:href="#CascadiaCode-Regular-192" transform="translate(4277.34375 0)"/>
+     <use xlink:href="#CascadiaCode-Regular-18c" transform="translate(4160.15625 0)"/>
+     <use xlink:href="#CascadiaCode-Regular-65" transform="translate(4218.75 0)"/>
+     <use xlink:href="#CascadiaCode-Regular-12f" transform="translate(4277.34375 0)"/>
+     <use xlink:href="#CascadiaCode-Regular-192" transform="translate(4335.9375 0)"/>
     </g>
    </g>
    <g id="text_4">
-    <!-- AI Kernel 101 | From Hello World to FlashAttention in Ascend C @LambertLiu -->
-    <g style="fill: #cfd3d7" transform="translate(410.23125 765.651642) scale(0.1296 -0.1296)">
+    <!-- AI Kernel 101 | From Hello World to FlashAttention in Ascend C @LamberttLiu -->
+    <g style="fill: #cfd3d7" transform="translate(406.434375 765.651642) scale(0.1296 -0.1296)">
      <use xlink:href="#CascadiaCode-Regular-1"/>
      <use xlink:href="#CascadiaCode-Regular-4e" transform="translate(58.59375 0)"/>
      <use xlink:href="#CascadiaCode-Regular-7dd" transform="translate(117.1875 0)"/>
@@ -2550,9 +2551,10 @@ z
      <use xlink:href="#CascadiaCode-Regular-108" transform="translate(3984.375 0)"/>
      <use xlink:href="#CascadiaCode-Regular-17e" transform="translate(4042.96875 0)"/>
      <use xlink:href="#CascadiaCode-Regular-18c" transform="translate(4101.5625 0)"/>
-     <use xlink:href="#CascadiaCode-Regular-65" transform="translate(4160.15625 0)"/>
-     <use xlink:href="#CascadiaCode-Regular-12f" transform="translate(4218.75 0)"/>
-     <use xlink:href="#CascadiaCode-Regular-192" transform="translate(4277.34375 0)"/>
+     <use xlink:href="#CascadiaCode-Regular-18c" transform="translate(4160.15625 0)"/>
+     <use xlink:href="#CascadiaCode-Regular-65" transform="translate(4218.75 0)"/>
+     <use xlink:href="#CascadiaCode-Regular-12f" transform="translate(4277.34375 0)"/>
+     <use xlink:href="#CascadiaCode-Regular-192" transform="translate(4335.9375 0)"/>
     </g>
    </g>
    <g id="text_5">
