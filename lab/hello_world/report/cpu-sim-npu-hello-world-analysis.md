@@ -1,23 +1,23 @@
 ---
 experiment_time: 2026-12-21
-last_edit_time: 2026-12-23
-description: 记录在 WSL2 上以 CPU 和 SIM 模式构建、运行 Ascend C Hello World 的过程，与云端 NPU 的构建命令、运行日志和二进制产物对比。
-conclusion: 三种模式下，8 个逻辑 Block 各打印一次 Hello World，Stream 同步成功。CPU 模式由子进程调用本机 x86-64 函数。SIM 与 NPU 的内嵌 Device ELF 均为 7152 字节，内容逐字节一致。SIM 额外链接了仿真库，模型记录的 2296 条指令均与内嵌代码对应位置的机器码相符。
+last_edit_time: 2026-12-24
+description: 记录在 WSL2 上以 CPU 和 SIM 模式构建、运行 Ascend C Hello World 的过程，并与云端 NPU 的构建参数、运行日志和二进制产物对比。
+conclusion: 三种模式下，8 个逻辑 Block 各打印一次 Hello World，Stream 同步成功。CPU 模式通过子进程调用本机 x86-64 函数；SIM 与 NPU 内嵌的 Device ELF 均为 7152 字节且逐字节一致，Host 侧的注册与发射路径也相互对应。SIM 额外链接了仿真库，仿真模型记录的 2296 条指令均与 Device ELF 中对应位置的机器码相符。
 ---
 # Ascend C Hello World 的 CPU、SIM 与 NPU 构建及执行对比
 
-本次在同一台 WSL2 主机上分别以 CPU 和 SIM 模式构建并运行 Hello World。对照[云端 NPU 实验](npu-build-hello-world-analysis.md)保留的产物，核对三种模式的编译与链接参数、Host 发射调用和内嵌设备程序，并将 SIM 指令日志与提取出的设备代码逐条比对。
+同一份 Ascend C Hello World 源码可以在 CPU、SIM 和 NPU 三种模式下构建并运行。本次在 WSL2 环境中分别完成 CPU 与 SIM 模式的构建和运行，结合[云端 NPU 实验](npu-build-hello-world-analysis.md)保留的产物，按“构建参数 → 运行现象 → 动态依赖与内嵌 ELF → Host 调用路径 → SIM 指令校验”的顺序，拆解三种模式从编译到执行的实际差异。
 
 ## 0. 实验环境与数据来源
 
-| 项目        | CPU、SIM                                                         | NPU                                |
-| --------- | --------------------------------------------------------------- | ---------------------------------- |
-| 执行时间与地点   | 2026-12-21，WSL2，Ubuntu 24.04.4 LTS，x86_64                       | 2026-11-21，云端，AArch64，实际 NPU 型号未记录 |
-| 构建时的仓库根目录 | `/mnt/e/github/AI-Kernel-101`                                   | `/mnt/workspace/ai-kernel-101`     |
-| 工具链       | CANN 9.1.0，毕昇显示 clang 15.0.5，CMake 3.28.3                       | 日志路径显示 CANN 9.1.0、CMake 3.20.5     |
-| 构建脚本      | [cpu-build.sh](../cpu-build.sh)、[sim-build.sh](../sim-build.sh) | [npu-build.sh](../npu-build.sh)    |
+| 项目 | CPU、SIM | NPU |
+| --- | --- | --- |
+| 执行时间与环境 | 2026-12-21，WSL2，Ubuntu 24.04.4 LTS，x86-64 | 2026-11-21，云端，AArch64，实际 NPU 型号未记录 |
+| 仓库根目录 | `/mnt/e/github/AI-Kernel-101` | `/mnt/workspace/ai-kernel-101` |
+| 工具链 | CANN 9.1.0，毕昇（clang 15.0.5），CMake 3.28.3 | CANN 9.1.0，CMake 3.20.5 |
+| 构建脚本 | [cpu-build.sh](../cpu-build.sh)、[sim-build.sh](../sim-build.sh) | [npu-build.sh](../npu-build.sh) |
 
-CPU 和 SIM 使用同一份 [hello_world.cpp](../src/hello_world.cpp) 和 [CMakeLists.txt](../src/CMakeLists.txt)，固定编译目标 `dav-2201` 和发射参数 `hello_world<<<8, 0, stream>>>()`，切换 `CMAKE_ASC_RUN_MODE`。整理时在本地 `lab/hello_world/` 下核对了两个文件的 Git 对象 ID。
+三种模式共用 [hello_world.cpp](../src/hello_world.cpp) 与 [CMakeLists.txt](../src/CMakeLists.txt)，固定编译目标 `dav-2201` 和发射参数 `hello_world<<<8, 0, stream>>>()`，仅切换 `CMAKE_ASC_RUN_MODE`。两份源码的 Git 对象 ID 如下：
 
 ```text
 $ git hash-object src/hello_world.cpp src/CMakeLists.txt
@@ -25,23 +25,29 @@ $ git hash-object src/hello_world.cpp src/CMakeLists.txt
 6b580db8d8c3b9bc507578519ea57e0beb96df6b
 ```
 
+本地静态分析均在 WSL2 的 `lab/hello_world/` 目录下完成，使用 GNU readelf 2.42、GNU objdump 与 CANN 附带的 `llvm-objdump`（LLVM 15.0.5）。每种模式的原始记录位于 `results/<模式>-build/`，分析产物位于 `results/<模式>-build-extra/`。
+
 ## 1. WSL2 上的构建与运行
 
 ### 1.1 试跑与脚本调整
 
-在本地仓库根目录分别执行两份脚本。两者均加载 `$HOME/Ascend/cann/set_env.sh`，将配置、构建和运行日志写入各自的记录目录。
+在仓库根目录执行两份脚本，两者均先加载 `$HOME/Ascend/cann/set_env.sh`，再将配置、构建和运行输出写入各自记录目录：
 
 ```bash
 bash lab/hello_world/cpu-build.sh
 bash lab/hello_world/sim-build.sh
 ```
 
-- 首次试跑时，SIM 在程序工作目录生成 360 个 `.dump` 文件。随后将 SIM 的运行目录改为 `results/sim-build/runtime/`，使这些文件与构建日志分开存放。
-- 复跑时，`--clean-first` 使编译和链接命令重新出现在 `build.log` 中。配置阶段复用缓存，`configure.log` 未再列出编译器路径。为保留完整的配置记录，两份脚本改用 `cmake --fresh`（CMake 3.24 及以上）。
+试跑过程中发现了两处影响记录整洁与完整性的问题，随后对脚本做了调整：
+
+- SIM 运行时会在当前工作目录生成 360 个 `.dump` 文件。将 SIM 的执行目录单独切到 `results/sim-build/runtime/`，使仿真转储与构建日志分离。
+- 复跑时使用 `--clean-first` 虽然会重新执行编译和链接，但配置阶段会复用旧的 CMake 缓存，导致 `configure.log` 不再打印编译器路径。两份脚本统一改用 `cmake --fresh`（CMake 3.24 及以上）以确保每次配置记录完整。
 
 ### 1.2 最终复测
 
-移出试跑目录后重新执行脚本。以下摘录最终版本中的配置、构建和运行命令。`$experiment` 为 `lab/hello_world/` 的绝对路径。CPU 在 `$experiment/results/cpu-build/` 中执行。
+移出试跑目录后重新执行两份脚本。脚本中 `$experiment` 指向 `lab/hello_world/` 的绝对路径，开启 `set -eo pipefail`，并通过 `tee` 将各阶段的标准输出和错误输出合并写入 `configure.log`、`build.log` 和 `run.log`。
+
+CPU 脚本在 `$experiment/results/cpu-build/` 中执行：
 
 ```bash
 cmake --fresh -S "$experiment/src" -B build \
@@ -53,32 +59,22 @@ cmake --build build --verbose --parallel 1 2>&1 | tee build.log
 ./build/demo 2>&1 | tee run.log
 ```
 
-SIM 在 `$experiment/results/sim-build/` 中执行。配置时指定 `-DCMAKE_ASC_RUN_MODE=sim`，其余配置参数和构建命令与 CPU 相同。运行命令如下。
+SIM 脚本在 `$experiment/results/sim-build/` 中执行，配置参数改为 `-DCMAKE_ASC_RUN_MODE=sim`，其余配置和构建命令与 CPU 相同，运行阶段切入 `runtime/` 子目录：
 
 ```bash
-# SIM 脚本在 results/sim-build/ 中执行
 mkdir -p runtime
 (cd runtime && ../build/demo) 2>&1 | tee run.log
 ```
 
-复测时外层 Bash 顺序调用两份脚本。以下摘录执行部分，省略移出试跑目录和语法检查的命令。
-
-```bash
-set -eo pipefail
-for mode in cpu sim; do
-  bash "lab/hello_world/$mode-build.sh" | tail -12
-done
-```
-
-终端只显示每份脚本输出的末 12 行。脚本内的 `tee` 将各阶段的标准输出和错误输出合并保存到 `configure.log`、`build.log` 和 `run.log`。两份配置日志均记录了毕昇路径。外层 Bash 和两份脚本均启用 `pipefail`，命令组退出码为 0，未单独保存 `demo` 的 `${PIPESTATUS[0]}`。下文 CPU 和 SIM 数据均取自最终复测。
+复测顺序执行两份脚本均返回 0，两份 `configure.log` 都完整记录了毕昇编译器路径。下文 CPU 和 SIM 的所有分析数据均取自本轮复测产物。
 
 ## 2. 三种模式的构建与运行日志
 
-三种模式使用同一份源码且都能跑通，先从构建参数和运行日志入手，定位它们最早在哪个阶段开始分叉。
+既然同一份源码在三种模式下都能跑通，先从构建参数和运行日志入手，定位它们最早在哪个阶段开始分叉。
 
 ### 2.1 编译和链接参数
 
-以下检查均在本地 `lab/hello_world/` 下执行。每种模式的原始文件位于 `results/<模式>-build/`，手工分析结果位于 `results/<模式>-build-extra/`。下面的脚本批量读取三份 `CMakeCache.txt` 中的模式与架构配置，并从 `build.log` 中提取实际执行的 `bisheng` 编译、链接命令，对照三种模式的参数差异。
+读取三份 `CMakeCache.txt` 中的模式与架构配置，并从 `build.log` 中提取实际调用的 `bisheng` 命令：
 
 ```bash
 for mode in cpu sim npu; do
@@ -88,29 +84,27 @@ for mode in cpu sim npu; do
 done
 ```
 
-三份缓存的 `CMAKE_ASC_ARCHITECTURES` 都是 `dav-2201`，`CMAKE_ASC_RUN_MODE` 分别为 `cpu`、`sim`、`npu`。SIM 的 `configure.log` 比 CPU 多了下面一行，路径前缀用 `$ASCEND_HOME_PATH` 代写。
+三份缓存的 `CMAKE_ASC_ARCHITECTURES` 均为 `dav-2201`，`CMAKE_ASC_RUN_MODE` 分别为 `cpu`、`sim`、`npu`。配置阶段，SIM 的 `configure.log` 比 CPU 多出一行仿真器提示：
 
 ```text
 -- ASC Simulator enabled: $ASCEND_HOME_PATH/tools/simulator/dav_2201/lib
 ```
 
-三份 `build.log` 都记录了两次毕昇调用。编译命令使用 `-c --asc-aicore-lang` 生成 `build/CMakeFiles/demo.dir/hello_world.cpp.o`，链接命令将该文件链接成 `build/demo`。下表摘录各模式的主要差异，省略公共参数、依赖文件名和部分路径。
+三份 `build.log` 都只记录了两次毕昇调用：先用 `-c --asc-aicore-lang` 将 `hello_world.cpp` 编译为 `hello_world.cpp.o`，再将其链接为可执行文件 `demo`（最终均输出 `[100%] Built target demo`）。三者的关键参数差异如下：
 
-| 模式与编译、链接行号 | 编译 `.cpp` | 链接 `demo` |
+| 模式（编译 / 链接行号） | 编译 `hello_world.cpp` | 链接 `demo` |
 | --- | --- | --- |
-| CPU 第 15、18 行 | 有 `--run-mode=cpu`、`-g`、`-D__NPU_ARCH__=2201` 和 `tikicpulib/lib/include` | 仍有 `--run-mode=cpu`，另有 `-lascendc_acl_stub -lpem_davinci` 和多个 `-lcpudebug*` |
-| SIM 第 15、18 行 | 有 `--npu-arch=dav-2201`，未见 `--run-mode=sim` | 加入 `tools/simulator/dav_2201/lib` 的搜索路径和 RPATH，显式链接 `-lruntime_camodel -lnpu_drv_camodel` |
-| NPU 第 12、15 行 | 与 SIM 可见的编译选项一致 | 毕昇命令只有目标架构、目标文件和 `-o demo`，未显式列出仿真库 |
+| CPU（第 15 / 18 行） | 带 `--run-mode=cpu`、`-g`、`-D__NPU_ARCH__=2201` 与 `tikicpulib/lib/include` 头文件目录 | 保留 `--run-mode=cpu`，显式链接 `-lascendc_acl_stub -lpem_davinci` 及多个 `-lcpudebug*` |
+| SIM（第 15 / 18 行） | 带 `--npu-arch=dav-2201`，未见 `--run-mode=sim` | 加入 `tools/simulator/dav_2201/lib` 搜索路径与 RPATH，显式链接 `-lruntime_camodel -lnpu_drv_camodel` |
+| NPU（第 12 / 15 行） | 与 SIM 的编译选项一致 | 仅传目标架构、目标文件与 `-o demo`，未显式列出仿真库 |
 
-CPU、SIM 的 `build.log` 第 20 行和 NPU 的第 17 行均记录了 `[100%] Built target demo`。
+查阅本机 CANN 9.1.0 的 `CMakeASCInformation.cmake`（`$ASCEND_HOME_PATH/x86_64-linux/tikcpp/ascendc_kernel_cmake/asc_modules/CMakeASCInformation.cmake` 第 163–260 行）可以印证这一分叉：CMake 模块在 CPU 分支同时接管了编译和链接选项（并将 `dav-2201` 映射到 `Ascend910B1` 路径），而 SIM 分支主要在链接阶段追加仿真库。
 
-本机 CANN 9.1.0 的 `$ASCEND_HOME_PATH/x86_64-linux/tikcpp/ascendc_kernel_cmake/asc_modules/CMakeASCInformation.cmake` 第 163–260 行中，CPU 分支同时设置编译和链接选项，SIM 分支在链接阶段加入仿真库。CPU 链接路径中的 `Ascend910B1` 是该模块对 `dav-2201` 的映射。该路径不能用于确认云端 NPU 型号。
-
-从构建命令看，CPU 模式在编译和链接两步都进入了独立分支；SIM 与 NPU 的编译选项一致，可见差异集中在 SIM 链接阶段引入了仿真库。
+也就是说，CPU 模式从编译阶段起就走上了独立路径；SIM 与 NPU 在编译阶段保持一致，分叉出现在链接阶段。
 
 ### 2.2 脚本运行结果
 
-对照完构建参数后，再检查三份 `run.log` 的运行表现。下面的脚本带行号筛选 Host 接口提示、内核打印、子进程退出和仿真模型启停记录，便于核对各自的输出内容与先后次序。
+从三份 `run.log` 中筛选 Host 接口状态、Kernel 打印、子进程退出以及仿真模型启停记录，对照输出行序：
 
 ```bash
 for mode in cpu sim npu; do
@@ -119,25 +113,25 @@ for mode in cpu sim npu; do
 done
 ```
 
-三份 `run.log` 中，从 `aclInit` 到 `aclFinalize` 的 7 条 `[HOST][OK]` 记录均显示返回值为 0。按内核输出的 `[Block (i/8)]: Hello World!!!` 统计，三种模式下 Block 0 至 7 均各打印一次。下表记录输出在各自日志中的行号及出现顺序，省略模型初始化和资源释放等信息。
+三份日志中，从 `aclInit` 到 `aclFinalize` 的 7 步 Host ACL 调用均返回 0，逻辑 Block 0 至 7 也都各打印了一次 `[Block (i/8)]: Hello World!!!`。但输出出现的位置呈现出明显差异：
 
-| 模式 | 发射调用返回提示 | 同步成功提示 | Hello World 正文及编号顺序 |
+| 模式 | 发射调用返回提示 | Stream 同步成功提示 | Hello World 正文及 Block 编号顺序 |
 | --- | --- | --- | --- |
-| CPU | 第 21 行 | 第 22 行 | 第 5–19 行，1、6、3、2、0、4、5、7，中间穿插进程退出信息 |
-| SIM | 第 48 行 | 第 49 行 | 第 51–58 行，0 至 7 |
-| NPU | 第 4 行 | 第 5 行 | 第 7–14 行，0 至 7 |
+| CPU | 第 21 行 | 第 22 行 | 第 5–19 行（1、6、3、2、0、4、5、7），中间穿插子进程退出提示 |
+| SIM | 第 48 行 | 第 49 行 | 第 51–58 行（0 至 7）；第 49 行同步提示旁已出现 `[AIV Block i/8]` 前缀 |
+| NPU | 第 4 行 | 第 5 行 | 第 7–14 行（0 至 7），前缀与正文在同一行 |
 
-SIM 的 8 个 `[AIV Block i/8]` 前缀与同步成功提示同在第 49 行，Hello World 正文从第 51 行开始。NPU 脚本日志中的前缀和正文在同一行。[云端手动执行记录](npu-build-hello-world-analysis.md#21-手动执行)中先显示 Block 4–7，再显示 0–3，未计入上表。日志行序不能确定内核的起止时间或各 Block 的实际调度顺序。
+（注：[云端 NPU 手动执行](npu-build-hello-world-analysis.md#21-手动执行)时曾先显示 Block 4–7、再显示 0–3，可见打印行序本身并不固定。）
 
-三份日志虽然都打印了 8 个 Block，但 CPU 的输出全部落在发射返回之前，SIM 日志还出现了仿真模型启停记录；要确认各自实际生成了什么程序、依赖了哪些运行库，需要继续检查构建产物。
+最引人注意的现象有两个：第一，CPU 模式的 8 行 Hello World 全部出现在“发射调用返回”之前，且夹杂着子进程退出信息；第二，SIM 日志额外记录了仿真模型（`PEM MODEL`）的启动与停止。接下来拆解三份程序的动态依赖和内嵌二进制，看它们在产物层面究竟有何不同。
 
-## 3. Host 动态依赖与内嵌 ELF
+## 3. Host 动态依赖与内嵌的 Device ELF
 
-本节从外到内拆解三种模式的二进制产物：先核对外层可执行文件的架构和动态依赖，再提取其中内嵌的 `.aicore_binary` 节，确认三者携带的设备映像是否相同。
+本节将 Host 目标文件 `hello_world.cpp.o` 和可执行文件 `demo` 称为外层 ELF，将内嵌在 `.aicore_binary` 节中的 Device ELF 称为内层 ELF。
 
 ### 3.1 外层 ELF 类型与直接依赖
 
-CPU 和 SIM 的静态分析使用本地 GNU readelf 2.42。NPU 复用前次报告的同名分析文件。以下命令按整理后的存放位置列出。最初从仓库根目录执行这四条 `readelf` 命令，原始 `headers.log` 和 `sections.log` 中的 `File:` 行多一个 `lab/hello_world/` 前缀。下面的脚本批量导出 CPU 和 SIM 产物的文件头（`-h`）、动态依赖（`-Wd`）、节表（`-WS`）与目标文件符号表（`-WsC`），供后续与 NPU 同名日志对照。
+批量导出 CPU 与 SIM 产物的文件头、动态节、节表和目标文件符号表，与 NPU 同名分析文件对照：
 
 ```bash
 for mode in cpu sim; do
@@ -153,34 +147,34 @@ for mode in cpu sim; do
 done
 ```
 
-三份外层目标文件的类型均为 `REL`，三个 `demo` 均为 PIE。CPU 和 SIM 的 Host 架构为 x86-64，NPU 的 Host 架构为 AArch64。下表摘录各自 `dynamic.log` 中与运行模式相关的 `NEEDED` 条目。
+三份目标文件均为可重定位文件（`REL`），三个 `demo` 均为位置无关可执行文件（PIE）；CPU 与 SIM 为 x86-64，NPU 为 AArch64。三份 `dynamic.log` 中与运行模式相关的直接共享库依赖（`NEEDED`）对照如下：
 
 | 直接依赖 | CPU | SIM | NPU |
 | --- | --- | --- | --- |
 | `libruntime.so` | 有 | 有 | 有 |
-| `libascendcl.so` | 未列出 | 有 | 有 |
-| `libcpudebug_acl_stub.so`、`libcpudebug.so`、`libpem_davinci.so` | 有 | 未列出 | 未列出 |
-| `libruntime_camodel.so`、`libnpu_drv_camodel.so` | 未列出 | 有 | 未列出 |
+| `libascendcl.so` | 无 | 有 | 有 |
+| `libcpudebug_acl_stub.so`、`libcpudebug.so`、`libpem_davinci.so` | 有 | 无 | 无 |
+| `libruntime_camodel.so`、`libnpu_drv_camodel.so` | 无 | 有 | 无 |
 
-CPU 的 `run.log` 首行为 `[ascendc_acl_stub.cpp][check_interface:325]`，与链接命令中的 `-lascendc_acl_stub` 和动态节中的 `libcpudebug_acl_stub.so` 对应。三份程序均声明了对 `libruntime.so` 的依赖，只有 SIM 显式列出两个 `camodel` 库。本次未跟踪运行时各符号的实际绑定。
+依赖列表与第 2.1 节的链接参数一一对应：CPU 模式未直接依赖 `libascendcl.so`，转而链接 CPU 调试桩库（`run.log` 首行出现的 `[ascendc_acl_stub.cpp][check_interface:325]` 正来自该桩库）；SIM 模式在 NPU 相同依赖的基础上多出 `libruntime_camodel.so` 与 `libnpu_drv_camodel.so`。
 
 ### 3.2 内嵌二进制的提取和比较
 
-动态依赖已反映出三者的运行库差异，接着检查各自产物中是否都嵌有设备程序。下面先从三份节表日志检索 `.aicore_binary`，核对它在链接前后的文件偏移与大小。
+检索三份节表中的 `.aicore_binary`，确认内嵌 Device ELF 在链接前后的文件偏移与大小：
 
 ```bash
 grep -H '\.aicore_binary' results/{cpu,sim,npu}-build-extra/sections.log
 ```
 
-三种模式的目标文件和可执行文件均含 `.aicore_binary`。下表摘录各自 `sections.log` 的 `Off` 和 `Size` 列。NPU 产物中的指针、长度和重定位记录见 [NPU 报告第 5–6 节](npu-build-hello-world-analysis.md#5-目标文件中的-device-elf-与-host-引用)。
+出乎意料的是，不仅 SIM 和 NPU，连 CPU 模式的目标文件和可执行文件都包含 `.aicore_binary` 节（NPU 产物中 Host 对该节的指针、长度与重定位（relocation）分析见 [NPU 报告第 5–6 节](npu-build-hello-world-analysis.md#5-目标文件中的-device-elf-与-host-引用)）：
 
-| 模式 | `.o` 中的 Off | `demo` 中的 Off | 两者的 Size | 字节数 |
+| 模式 | `.o` 中的偏移 | `demo` 中的偏移 | 节大小（十六进制） | 字节数 |
 | --- | ---: | ---: | ---: | ---: |
 | CPU | `0x4c8` | `0x31180` | `0x1f578` | 128376 |
 | SIM | `0x660` | `0x3a888` | `0x1bf0` | 7152 |
 | NPU | `0x700` | `0x32f00` | `0x1bf0` | 7152 |
 
-CPU 和 SIM 分别从 `.o` 与 `demo` 提取该节，保存为 `obj.bin` 和 `demo.bin`。首次提取使用 `dd bs=1`，在 WSL 挂载盘上逐字节读写较慢。复核时改用 GNU dd 的 `iflag=skip_bytes,count_bytes`，仍以字节为单位指定偏移和长度。`awk` 取列位置对应本次 `readelf -WS` 的输出格式。下面的脚本按节表中的偏移和长度，从 CPU 和 SIM 的 `.o` 与 `demo` 中切出 `.aicore_binary` 存为 `obj.bin` 和 `demo.bin`，用 `cmp` 核对各自链接前后以及 SIM 与 NPU 之间是否逐字节一致，并导出内层 ELF 信息和六份切片的 SHA-256 摘要。
+按节表偏移和长度提取 CPU 与 SIM 链接前后的 `.aicore_binary`（存为 `obj.bin` 和 `demo.bin`），与 [NPU 已有切片](npu-build-hello-world-analysis.md#71-比较链接前后的字节)一起做逐字节比较并计算 SHA-256 摘要，同时导出内层 ELF 的文件头、节表和符号表：
 
 ```bash
 set -eo pipefail
@@ -189,9 +183,8 @@ for mode in cpu sim; do
   out=$d-extra
   for part in obj demo; do
     file="$d/build/demo"
-    if [ "$part" = obj ]; then file="$d/build/CMakeFiles/demo.dir/hello_world.cpp.o"; fi
+    [ "$part" = obj ] && file="$d/build/CMakeFiles/demo.dir/hello_world.cpp.o"
     read -r off size < <(readelf -WS "$file" | awk '/] \.aicore_binary / {print $(NF-6),$(NF-5)}')
-    printf '%s %s %s\n' "$file" "$off" "$size"
     dd if="$file" of="$out/$part.bin" iflag=skip_bytes,count_bytes \
       skip=$((16#$off)) count=$((16#$size)) status=none
   done
@@ -201,52 +194,47 @@ for mode in cpu sim; do
   readelf -WsC "$out/obj.bin" > "$out/inner-symbols.log"
 done
 cmp results/{sim,npu}-build-extra/obj.bin
-sha_files=(results/{cpu,sim,npu}-build-extra/{obj,demo}.bin)
-sha256sum "${sha_files[@]}" | tee results/sim-build-extra/compare-three.log
+sha256sum results/{cpu,sim,npu}-build-extra/{obj,demo}.bin | tee results/sim-build-extra/compare-three.log
 ```
 
-三种模式各自的 `obj.bin` 与 `demo.bin` 逐字节一致。NPU 的两份文件沿用[上次提取结果](npu-build-hello-world-analysis.md#71-比较链接前后的字节)。跨模式比较时，SIM 与 NPU 的 `obj.bin` 长度均为 7152 字节，`cmp` 返回 0。以下按内容合并列出 `results/sim-build-extra/compare-three.log` 中的六条 SHA-256 摘要。
+校验结果明确：
+
+- 三种模式各自的 `obj.bin` 与 `demo.bin` 均逐字节一致，说明链接阶段只是搬移 `.aicore_binary`，并未改写其内容。
+- SIM 与 NPU 的 Device ELF 均为 7152 字节，`cmp` 返回 0，跨架构（x86-64 vs AArch64）编译出的内嵌 Device 二进制完全相同：
 
 ```text
 CPU       dbfef06b7f37472f4b5b5c51cae846caaed71ac9e07de6d29fab2179be7a6699
 SIM、NPU  e0dd748b8847886b3cd13457b38753e32e2f5a6cb432520fa40dd8a34fa9a559
 ```
 
-### 3.3 内层 ELF 的代码节与内核符号
+### 3.3 Device ELF 的代码节与 Kernel 符号
 
-提取出的内嵌二进制本身也是独立 ELF。下面的命令从三份内层分析日志中汇总目标架构、代码节 `.text` 范围和 `hello_world()` 符号大小，核对三份设备映像的结构差异。
+查看三份内层 ELF 的架构标识、代码节 `.text` 与 `hello_world()` 符号信息：
 
 ```bash
 grep -EH 'Machine:|\] \.text |FUNC.*hello_world\(\)' results/{cpu,sim,npu}-build-extra/inner-*.log
 ```
 
-三份内层 ELF 都是小端 `EXEC`，GNU readelf 对 `Machine` 都显示 `<unknown>: 0x1029`。目标架构来自构建命令。三份内层的 `hello_world()` 都从 `.text + 0` 开始，函数长度都等于所在代码节的长度。
+三份内层文件都是小端 `EXEC`，`Machine` 字段均为 `<unknown>: 0x1029`，`hello_world()` 均位于 `.text + 0` 且长度等于整个 `.text` 节：
 
-| 模式 | 内层 `.text` 文件偏移 | `.text` 长度 | `hello_world()` 大小 |
+| 模式 | `.text` 文件偏移 | `.text` 长度 | `hello_world()` 大小 |
 | --- | ---: | ---: | ---: |
 | CPU | `0xe8` | `0x884` | 2180 字节 |
 | SIM、NPU | `0xe8` | `0x870` | 2160 字节 |
 
-CPU 与 SIM 的内层 ELF 大小相差 121224 字节（128376 − 7152），其中代码节 `.text` 仅相差 20 字节（2180 − 2160）。`results/cpu-build-extra/inner-sections.log` 还列出了 `.debug_info`、`.debug_line`、`.rela.debug_str_offsets` 等节，与 CPU 编译命令中的 `-g` 相符。本次没有单独切换 `-g` 做对照，未确定它对文件大小的影响。
+CPU 与 SIM 的内层 ELF 体积相差 121224 字节，但代码节 `.text` 仅差 20 字节。查看 `results/cpu-build-extra/inner-sections.log` 可见，CPU 内层 ELF 多出了 `.debug_info`、`.debug_line`、`.rela.debug_str_offsets` 等调试节，与 CPU 编译命令自动附加的 `-g` 选项相呼应。
 
-至此可见，CPU 产物同样嵌有完整的设备 ELF，SIM 与 NPU 的设备 ELF 更是逐字节一致。仅看文件里携带了什么映像，无法断定运行时实际执行了哪份代码，下一步需要反汇编 Host 侧的内核发射点。
+至此可以看到：连 CPU 产物里都嵌着完整的 Device ELF，而 SIM 与 NPU 的 Device ELF 更是逐字节一致。因此，仅看二进制中携带了什么映像，还不足以确认运行期实际执行了哪份代码，必须反汇编 Host 侧的 Kernel 发射路径。
 
-## 4. Host 侧的内核发射调用
+## 4. Host 发射 Kernel 的调用路径
 
-本次在 WSL2 上使用 CANN 附带的 LLVM 15.0.5 反汇编三份 `demo`。SIM 和 NPU 另用 `llvm-objdump -drC` 检查目标文件中的调用与重定位。CPU 补用 GNU objdump 核对本机函数和 PLT 入口。
-
-下面的脚本批量导出后续分析所需的反汇编日志：
-
-- 三份 `demo` 存为 `host-disasm.log`；
-- SIM 和 NPU 的 `.o` 带重定位信息存为 `object-disasm.log`；
-- CPU 模式的 `demo` 另用 GNU objdump 存为 `host-gnu.log`。
+先统一导出后续分析所需的反汇编日志：三份 `demo` 用 `llvm-objdump` 存为 `host-disasm.log`；SIM 与 NPU 的 `.o` 带重定位信息存为 `object-disasm.log`；CPU 的 `demo` 另用 GNU `objdump` 存为 `host-gnu.log` 以便直接查看符号与 PLT 注释。
 
 ```bash
 source "$HOME/Ascend/cann/set_env.sh"
 for mode in cpu sim npu; do
   d=results/$mode-build
   out=$d-extra
-  mkdir -p "$out"
   llvm-objdump -dC --no-show-raw-insn "$d/build/demo" > "$out/host-disasm.log"
 done
 for mode in sim npu; do
@@ -257,129 +245,340 @@ done
 objdump -dC --no-show-raw-insn results/cpu-build/build/demo > results/cpu-build-extra/host-gnu.log
 ```
 
-下文 CPU 引用 `host-gnu.log`，SIM 和 NPU 引用各自的 `object-disasm.log`。前者记录可执行文件中的地址，后两者记录目标文件中的节内偏移。
-
 ### 4.1 CPU 模式的本机函数调用
 
-以下摘自 `results/cpu-build-extra/host-gnu.log` 中 `main` 的内核发射位置，保留连续四行，压缩空白。
+从 `host-gnu.log` 中定位 `main` 发射 `hello_world<<<8, 0, stream>>>()` 的指令，并检查传入的 `hello_world()` 函数体：
+
+```bash
+host=results/cpu-build-extra/host-gnu.log
+sed -n '/<main>:/,/^$/p' "$host" | grep -F -A3 '<hello_world()>'
+sed -n '/<hello_world()>:/,/^$/p' "$host" | grep -E '>:|call|jmp'
+```
 
 ```text
 27092: lea  -0x119(%rip),%rdi   # 26f80 <hello_world()>
 27099: mov  %rbx,%rsi
 2709c: mov  $0x8,%edx
 270a1: call 27d90 <void AscendC::RunKernelFunctionOnCpu<void (*)()>(void (*)(), char const*, unsigned int)>
+
+0000000000026f80 <hello_world()>:
+26fb9: call 317e0 <get_block_num()@plt>
+26fd3: jmp  31770 <printf@plt>
 ```
 
-`main` 将 x86-64 函数 `hello_world()` 的地址 `0x26f80` 和 Block 数 8 传给 `RunKernelFunctionOnCpu`。`hello_world()` 在 `0x26fb9` 调用 `get_block_num()@plt`，在 `0x26fd3` 跳转到 `printf@plt`。
+按 [x86-64 函数传参约定](../../compile_link_load/report/appendix_x86_64_asm.md#6-hello-world-的函数传参与间接调用)，`main` 将本机 x86-64 函数 `hello_world()` 的地址（`0x26f80`）作为第一个参数、Block 数 `8` 作为第三个参数，传给 `AscendC::RunKernelFunctionOnCpu`。而 `0x26f80` 处的 `hello_world()` 本身就是一个普通本机函数，内部调用 `get_block_num()@plt` 并尾跳转到 `printf@plt`——与第 3.3 节内嵌 Device ELF 里的同名 Kernel 符号属于两份不同的代码。
 
-下表摘录 `RunKernelFunctionOnCpu` 中的函数指针读写和进程操作，省略初始化、异常处理及清理代码。
-
-| 位置 | 指令或调用目标 | 用途 |
-| --- | --- | --- |
-| `0x27da9` | `mov %rdi,-0xe0(%rbp)` | 保存传入的函数指针 |
-| `0x27f53`、`0x27f58` | `set_block_dim(int)@plt`、`fork@plt` | 设置 Block 信息，创建子进程 |
-| `0x28856`、`0x28872`、`0x2888a` | `AscendCBlockBegin`、`call *-0xe0(%rbp)`、`AscendCBlockEnd` | 通过保存的函数指针调用 `hello_world()` |
-| `0x28466` | `waitpid@plt` | 父进程等待子进程退出 |
-
-为核对 `RunKernelFunctionOnCpu` 中进程创建与函数指针调用的源码逻辑，下面先从编译依赖文件定位对应头文件，再查看 `kern_fwk.h` 中该函数的实现。
+接着在 `RunKernelFunctionOnCpu` 中追踪第一个参数 `%rdi` 的去向以及进程管理调用：
 
 ```bash
-grep -nE 'cpu_debug_launch|kern_fwk.h' results/cpu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o.d
-sed -n '78,171p' "$ASCEND_HOME_PATH/tools/tikicpulib/lib/include/kern_fwk.h"
+sed -n '/^0.*<void AscendC::RunKernelFunctionOnCpu.*>:/,/^$/p' "$host" |
+  grep -E '>:|mov +%rdi,|call'
 ```
 
-依赖文件第 4、302 行分别指向 `cpu_debug_launch.h` 和 `kern_fwk.h`。后者的 `RunKernelFunctionOnCpu` 用 `get_process_num()` 取得进程数，循环调用 `fork()`。子进程在 `pid == 0` 分支调用 `kernelFunc(args...)`，父进程在循环结束后调用 `waitpid`。
-
-`results/cpu-build/run.log` 中有 8 条退出成功记录，PID 为 121 至 128。以下摘录最后一个 Block 的输出、最后一条退出记录及紧随其后的 Host 提示。
+关键指令摘录如下：
 
 ```text
-[Block (7/8)]: Hello World!!!
-[SUCCESS][CORE_7][pid 128] exit success!
-[HOST] Kernel launch call returned; waiting for Stream completion.
-[HOST][OK] aclrtSynchronizeStream: ret=0
+0000000000027d90 <void AscendC::RunKernelFunctionOnCpu<void (*)()>(void (*)(), char const*, unsigned int)>:
+27da9: mov  %rdi,-0xe0(%rbp)
+27e54: call 31a40 <get_process_num()@plt>
+27f53: call 31a80 <set_block_dim(int)@plt>
+27f58: call 31a90 <fork@plt>
+28466: call 31af0 <waitpid@plt>
+28856: call 31bb0 <AscendCBlockBegin(int, char const*, int, unsigned long const*)@plt>
+2886d: call 31bd0 <set_ffts_base_addr(unsigned long)@plt>
+28872: call *-0xe0(%rbp)
+2888a: call 31bf0 <AscendCBlockEnd(int, char const*, int, unsigned long const*)@plt>
 ```
 
-反汇编中的间接调用、头文件中的子进程分支和本次运行记录均与子进程执行本机 `hello_world()` 的路径相符。进程数由 `get_process_num()` 决定，本例的 8 个 PID 与 8 个 Block 不足以确定其他内核的进程分配方式。
+函数入口先把传入的 `hello_world()` 地址存到 `-0xe0(%rbp)`，后续又通过 `call *-0xe0(%rbp)` 间接调用，同时内部出现了 `fork` 和 `waitpid`。顺着编译依赖文件 `hello_world.cpp.o.d`（第 4、302 行），可以在 `tikicpulib/lib/include/` 下找到本次编译包含的 `cpu_debug_launch.h`（第 26 行调用）和 `kern_fwk.h`（第 78 行定义），对照源码即可看清父子进程的分支逻辑：
+
+```bash
+inc="$HOME/Ascend/cann-9.1.0/tools/tikicpulib/lib/include"
+grep -nE '/(cpu_debug_launch|kern_fwk)\.h' results/cpu-build/build/CMakeFiles/demo.dir/hello_world.cpp.o.d
+nl -ba "$inc/kern_fwk.h" | sed -n '106,174p'
+```
+
+核心逻辑摘录如下：
+
+```cpp
+106      block_num = numBlocks;
+107      int processNum = get_process_num();
+116      for (idx = 0; idx < processNum; ++idx) {
+117          set_block_dim(idx);
+118          int pid = fork();
+119          blks[idx] = pid;
+120          GetProcessId().push_back(pid);
+121          procNameMap.insert({ pid, AscendC::GetCoreName(idx) });
+122          if (pid == 0) {
+135              #ifndef ASCENDC_NPUCHK_OFF
+136              AscendCBlockBegin(static_cast<int32_t>(block_idx), funcName, argn, kargs);
+137              #endif
+139              set_ffts_base_addr(reinterpret_cast<uint64_t>(ffts_addr));
+140              #ifndef ASCENDC_NPUCHK_OFF
+142                  kernelFunc(args...);
+149              AscendCBlockEnd(static_cast<int32_t>(block_idx), funcName, argn, kargs);
+...
+154              exit(0);
+155          }
+156      }
+168      if (idx >= processNum) {
+169          for (idx = 0; idx < processNum; ++idx) {
+171              waitpid(blks[idx], &status, 0);
+172              if (status == 0) {
+173                  std::cout << "[SUCCESS][" << procNameMap[blks[idx]] <<
+174                      "][pid " + std::to_string(blks[idx]) + "] exit success!" << std::endl;
+```
+
+整个链路完全闭合：父进程根据 `get_process_num()` 循环 `fork()`，子进程在 `pid == 0` 分支内执行 `AscendCBlockBegin` → `set_ffts_base_addr` → 本机 `hello_world()` → `AscendCBlockEnd` 后退出；父进程随后循环 `waitpid` 等待所有子进程结束并打印退出成功提示。
+
+回到 `results/cpu-build/run.log` 核对，日志正好记录了 8 个子进程（PID 121–128）的退出提示，最后一个子进程在第 20 行退出完毕后，第 21 行才打印 Host 的发射调用返回提示：
+
+```text
+11:[SUCCESS][CORE_0][pid 121] exit success!
+...
+19:[Block (7/8)]: Hello World!!!
+20:[SUCCESS][CORE_7][pid 128] exit success!
+21:[HOST] Kernel launch call returned; waiting for Stream completion.
+22:[HOST][OK] aclrtSynchronizeStream: ret=0
+```
+
+这也直接解释了第 2.2 节的观察：CPU 模式下，发射函数本身通过 `waitpid` 同步等待全部子进程执行完毕，因此 8 行 Hello World 全部出现在发射调用返回之前。
 
 ### 4.2 CPU 模式的二进制引用与调试日志
 
-前面确认了 CPU 模式最终调用本机函数，但产物里仍保留着 `.aicore_binary`。检查 `host-gnu.log` 可见，其中还保留了装载相关代码。`cceModuleCtor` 跳转到 `__cce_rtLinkedDevBinaryEagerLoad`，其中一个分支读取 `fatbinDataPtr`、`fatbinDataLength` 并调用 `BishengDevBinaryEagerRegister`，后者引用 `aclrtBinaryLoadFromData@plt`。本次未跟踪 CPU 桩库内部对这份内嵌 ELF 的处理。
-
-此外，CPU 调试库运行时在 `npuchk/` 下生成了 8 份检查日志。下面检索其中的 `unsupported` 记录，核对这套调试模拟路径是否存在未支持的设备操作。
+既然 CPU 模式实际执行的是本机 `hello_world()`，产物中那份 128376 字节的 `.aicore_binary` 是否仍在代码里有引用？参考 [NPU 报告第 5.2 节](npu-build-hello-world-analysis.md#52-目标文件中的符号位置)定位的 `fatbinData` 符号，在 CPU 的符号表和反汇编中追踪其去向：
 
 ```bash
-grep -n unsupported results/cpu-build/npuchk/*.log
+grep 'fatbinData' results/cpu-build-extra/symbols.log
+grep -A3 '<fatbinDataPtr>' "$host"
+awk '/^[[:xdigit:]]+ <.*>:/ {fn=$0} /<fatbinDataPtr>/ {print fn}' "$host"
+sed -n '/<BishengDevBinaryEagerRegister>:/,/^$/p' "$host" | grep -w call
+grep -B1 'jmp .*<__cce_rtLinkedDevBinaryEagerLoad>' "$host"
 ```
 
-8 份检查日志的第 4 行均为 `[set_ffts_base_addr] unsupported`。`results/cpu-build/cceprint/` 中的 `.cce` 文件也记录了该调用。`kern_fwk.h` 第 139 行的 `set_ffts_base_addr` 位于 `kernelFunc` 调用之前。此次 Hello World 的打印结果符合预期，调试检查仍报告了这项不支持的操作。
+```text
+2: 0000000000000000 0 NOTYPE LOCAL DEFAULT 3 fatbinData
+4: 0000000000000008 8 OBJECT LOCAL DEFAULT 4 fatbinDataPtr
+5: 0000000000000010 8 OBJECT LOCAL DEFAULT 4 fatbinDataLength
 
-### 4.3 SIM 与 NPU 的内核发射及注册调用
+00000000000272f0 <cceModuleCtor>:
+272f0: jmp  26ef0 <__cce_rtLinkedDevBinaryEagerLoad>
 
-确认完 CPU 的本机调用路径后，再核对 SIM 和 NPU 在 Host 侧如何发起内核执行。下面的脚本从两份外层 `.o` 的反汇编中，分别提取 `main` 里的发射调用以及 `__cce_rtKernelEagerLaunch` 内部的目标引用，对照两者的调用链是否一致。
+0000000000026ef0 <__cce_rtLinkedDevBinaryEagerLoad>:
+26f13: mov  0xd246(%rip),%rdi   # 34160 <fatbinDataPtr>
+26f1a: mov  0xd247(%rip),%rsi   # 34168 <fatbinDataLength>
+26f21: lea  0x2cb30(%rip),%rdx  # 53a58 <binHandle>
+26f28: call 26e70 <BishengDevBinaryEagerRegister>
+
+0000000000026e70 <BishengDevBinaryEagerRegister>:
+26e96: call 31750 <memset@plt>
+26ed7: call 31760 <aclrtBinaryLoadFromData@plt>
+```
+
+可见 CPU 产物在静态代码层面仍保留了完整的 Fatbin 装载路径：`cceModuleCtor` → `__cce_rtLinkedDevBinaryEagerLoad` → `BishengDevBinaryEagerRegister` → `aclrtBinaryLoadFromData@plt`。
+
+此外，`kern_fwk.h` 第 139 行在调用 `kernelFunc` 之前执行了 `set_ffts_base_addr`。查看 `results/cpu-build/` 运行目录，CPU 调试库额外生成了 `cceprint/` 和 `npuchk/` 两个日志目录，检索该调用对应的记录：
+
+```bash
+grep -nH 'set_ffts_base_addr' results/cpu-build/{npuchk,cceprint}/* | head -n 4
+grep -nH 'unsupported' results/cpu-build/npuchk/*.log | cut -d: -f2- | sort | uniq -c
+grep -l 'set_ffts_base_addr' results/cpu-build/cceprint/*.cce | wc -l
+```
+
+```text
+results/cpu-build/npuchk/_Z11hello_worldv_0_0_vec_npuchk.log:2:### set_ffts_base_addr((uint64_t)124139092285088);
+results/cpu-build/npuchk/_Z11hello_worldv_0_0_vec_npuchk.log:4:[set_ffts_base_addr] unsupported
+...
+      8 4:[set_ffts_base_addr] unsupported
+8
+```
+
+8 份 `.cce` 文件都记录了该调用，8 份 `npuchk` 日志的第 4 行均报告 `[set_ffts_base_addr] unsupported`。即便 Hello World 最终打印正常，CPU 调试库对发射前准备操作的支持仍存在边界。
+
+<a id="43-sim-与-npu-的内核发射及注册调用"></a>
+
+### 4.3 SIM 与 NPU 的 Device 二进制注册和 Kernel 发射
+
+转向 SIM 和 NPU 的 `object-disasm.log`（目标文件反汇编，保留符号重定位信息），检查 `main` 发射 Kernel 以及 `__cce_rtKernelEagerLaunch` 内部的调用关系：
 
 ```bash
 for mode in sim npu; do
+  echo "=== $mode ==="
   f=results/$mode-build-extra/object-disasm.log
-  sed -n '/<main>:/,/<rtRegisterGlobals>:/p' "$f" | grep -B6 -A1 '__cce_rtKernelEagerLaunch'
-  sed -n '/<__cce_rtKernelEagerLaunch>:/,/<__cce_rtRegisterGlobalSymbol>:/p' "$f" |
-    grep -E 'AscendGetFuncFromBinary|AscendLaunchKernelWithHostArgs'
+  sed -n '/<main>:/,/^$/p' "$f" | grep -B1 -A13 -w hello_world
+  sed -n '/<__cce_rtKernelEagerLaunch>:/,/^$/p' "$f" |
+    grep -B1 -E 'R_X86_64_PLT32|R_AARCH64_CALL26'
 done
 ```
 
-下表列的是外层 `.o` 的 `.text` 相对偏移。第一行取自 `main`，后两行取自 `__cce_rtKernelEagerLaunch`，省略参数准备、性能采集和错误处理分支。
+关键指令与重定位记录摘录如下（左列为目标文件 `.text` 节内偏移）：
 
-| 观察位置 | SIM，x86-64 | NPU，AArch64 |
-| --- | --- | --- |
-| 设置 Block 数，调用发射函数 | `0x400` 处 `movl $8, %esi`，`0x40d` 处 `callq`，重定位在 `0x40e` | `0x448` 处 `mov w1, #8`，`0x454` 处 `bl`，重定位在 `0x454` |
-| 引用 `AscendGetFuncFromBinary` | `0x217` | `0x24c` |
-| 引用 `AscendLaunchKernelWithHostArgs` | `0x278` | `0x2b8` |
+```text
+=== sim ===
+# main 中准备参数并发射
+3f5: leaq (%rip), %rdi # 0x3fc
+     00000000000003f8: R_X86_64_PC32 hello_world-0x4
+400: movl $8, %esi
+40d: callq 0x412
+     000000000000040e: R_X86_64_PLT32 __cce_rtKernelEagerLaunch-0x4
 
-两份 `main` 都取了外层 `hello_world` 的地址，并调用 `__cce_rtKernelEagerLaunch`。该函数的正常分支依次引用 `AscendGetFuncFromBinary` 和 `AscendLaunchKernelWithHostArgs`。
+# __cce_rtKernelEagerLaunch 内部调用
+216: callq 0x21b
+     0000000000000217: R_X86_64_PLT32 AscendGetFuncFromBinary-0x4
+277: callq 0x27c
+     0000000000000278: R_X86_64_PLT32 AscendLaunchKernelWithHostArgs-0x4
 
-两份 `object-disasm.log` 均记录了 `cceModuleCtor` 对 `__cce_rtLinkedDevBinaryEagerRegister` 的引用。`BishengDevBinaryEagerRegister` 中均有对 `aclrtBinaryLoadFromData` 的调用。反汇编可核对这些调用关系，本次未记录运行时各函数的调用时刻。
+=== npu ===
+# main 中准备参数并发射
+434: adrp x0, 0x0
+     0000000000000434: R_AARCH64_ADR_PREL_PG_HI21 hello_world
+438: add x0, x0, #0
+     0000000000000438: R_AARCH64_ADD_ABS_LO12_NC hello_world
+448: mov w1, #8
+454: bl 0x454
+     0000000000000454: R_AARCH64_CALL26 __cce_rtKernelEagerLaunch
 
-可见 SIM 与 NPU 不仅内嵌了同一份设备 ELF，Host 侧的注册和发射调用链也相互对应。为确认 SIM 仿真器实际执行的就是这份内嵌代码，下一节将仿真指令日志与提取出的设备代码逐条比对。
+# __cce_rtKernelEagerLaunch 内部调用
+24c: bl 0x24c
+     000000000000024c: R_AARCH64_CALL26 AscendGetFuncFromBinary
+2b8: bl 0x2b8
+     00000000000002b8: R_AARCH64_CALL26 AscendLaunchKernelWithHostArgs
+```
+
+除了指令集和寄存器约定不同（x86-64 使用 `%rdi`/`%esi`，AArch64 使用 `x0`/`w1`），SIM 与 NPU 的发射路径完全一致：`main` 将外层 `hello_world` 地址与 Block 数 `8` 传给 `__cce_rtKernelEagerLaunch`，后者依次引用 `AscendGetFuncFromBinary` 和 `AscendLaunchKernelWithHostArgs`。
+
+接着在同一份反汇编中核对 Device 二进制的注册路径，按 `aclrtBinaryLoadFromData`、`BishengDevBinaryEagerRegister` 和 `__cce_rtLinkedDevBinaryEagerRegister` 逐层向上查找调用者：
+
+```bash
+for mode in sim npu; do
+  echo "=== $mode ==="
+  awk '
+    /^[[:xdigit:]]+ <.*>:/ {fn=$0}
+    /R_/ && /(aclrtBinaryLoadFromData|BishengDevBinaryEagerRegister|__cce_rtLinkedDevBinaryEagerRegister)/ {
+      print fn; print "  " $0
+    }
+  ' "results/$mode-build-extra/object-disasm.log"
+done
+```
+
+```text
+=== sim ===
+0000000000000000 <BishengDevBinaryEagerRegister>:
+  0000000000000068: R_X86_64_PLT32 aclrtBinaryLoadFromData-0x4
+0000000000000140 <__cce_rtLinkedDevBinaryEagerRegister>:
+  000000000000017d: R_X86_64_PLT32 BishengDevBinaryEagerRegister-0x4
+0000000000000610 <cceModuleCtor>:
+  0000000000000618: R_X86_64_PLT32 __cce_rtLinkedDevBinaryEagerRegister-0x4
+
+=== npu ===
+0000000000000000 <BishengDevBinaryEagerRegister>:
+  0000000000000078: R_AARCH64_CALL26 aclrtBinaryLoadFromData
+0000000000000140 <__cce_rtLinkedDevBinaryEagerRegister>:
+  0000000000000184: R_AARCH64_CALL26 BishengDevBinaryEagerRegister
+0000000000000668 <cceModuleCtor>:
+  0000000000000670: R_AARCH64_JUMP26 __cce_rtLinkedDevBinaryEagerRegister
+```
+
+两条注册链也完全对称：SIM 和 NPU 均由 `cceModuleCtor` → `__cce_rtLinkedDevBinaryEagerRegister` → `BishengDevBinaryEagerRegister` → `aclrtBinaryLoadFromData` 负责把内嵌 Device ELF 交给运行时（runtime），而 CPU 模式下 `cceModuleCtor` 的跳转目标是 `__cce_rtLinkedDevBinaryEagerLoad`。
+
+综合第 3、4 节，SIM 与 NPU 不仅内嵌了逐字节相同的 Device ELF，Host 侧的注册和发射路径也一一对应，差异收敛在链接阶段引入的 `camodel` 仿真库。为了进一步确认 SIM 仿真器在运行时实际执行的正是这份内嵌代码，下一节将仿真指令日志与 Device ELF 中的机器码逐条核对。
 
 ## 5. SIM 任务记录与指令比对
 
 ### 5.1 仿真任务与指令文件
 
-SIM 运行时在 `runtime/` 目录下记录了任务配置和各核的指令轨迹。下面的命令依次查看子任务与 AIV Block 记录、筛出非空的指令日志并查看前两条指令，最后按 32 位小端字转储内层 `obj.bin` 代码节起点（偏移 `0xe8`，即十进制 232）的前 16 字节，初步核对两者的机器码。
+先查看 SIM 的 `run.log` 与 `runtime/` 目录中的任务记录，确认仿真器的执行规模与日志格式：
 
 ```bash
-cd results/sim-build/runtime
-cat profile_subtask_log0.toml
-grep -E 'block_id|core_id' profile_aiv_log0.toml
-find . -name '*.instr_log.dump' -size +0 -print
-head -n 2 core0.veccore0.instr_log.dump
-cd ../../..
-od -Ax -tx4 -j 232 -N 16 results/sim-build-extra/obj.bin
+sim=results/sim-build
+rt="$sim/runtime"
+grep -nE 'MODEL|Model|tick' "$sim/run.log"
+ls -1 "$rt"/*.toml
+find "$rt" -maxdepth 1 -name '*.dump' -printf '%f\n' | cut -d. -f3- | sort | uniq -c
 ```
 
-SIM 的 `run.log` 记录了 `PEM MODEL` 初始化成功和模型停止。以下摘录 `runtime/profile_subtask_log0.toml` 中的任务标识、类型及 Block 数，省略核心列表和周期统计等字段。
+```text
+35:>>>> " PEM MODEL "
+36:>>>> Total no. of 1 chip(s) Model Init Success!
+39:[INFO] Model Start Time: 2026-12-21 17:01:57
+59:[INFO] Model Stop Time: 2026-12-21 17:02:02
+60:Model RUN TIME: 5231.31 ms
+61:[INFO] Total tick: 12508
+62:[INFO] Model stopped successfully.
+
+profile_aic_log0.toml  profile_aiv_log0.toml  profile_dmu_log0.toml
+profile_network_log0.toml  profile_stream_log0.toml  profile_subtask_log0.toml
+profile_task_log0.toml
+
+     72 ccu_log.dump
+     72 dcache_log.dump
+     72 ifu.icache_log.dump
+     72 instr_log.dump
+     72 instr_popped_log.dump
+```
+
+`runtime/` 中共有 7 份 `profile_*.toml` 和 5 类共 360 份 `.dump` 文件（每类 72 份，按 `coreN.{cubecore,veccore}M` 命名）。检查 `profile_subtask_log0.toml`、`profile_aiv_log0.toml`，并筛出非空的指令日志 `*.instr_log.dump`：
+
+```bash
+grep -E '\[network|type =|block_dim' "$rt/profile_subtask_log0.toml"
+grep 'block_id' "$rt/profile_aiv_log0.toml" | awk '{print $3}' | paste -sd, -
+find "$rt" -maxdepth 1 -name '*.instr_log.dump' -size +0c -printf '%f\n' | sort
+head -n 2 "$rt/core0.veccore0.instr_log.dump"
+```
 
 ```text
 [network.stream2.task0.subtask0.thread0]
-    type = "AIV"
-    block_dim = 8
+type = "AIV"
+block_dim = 8
+0,1,2,3,4,5,6,7
+
+core0.veccore0.instr_log.dump
+core0.veccore1.instr_log.dump
+core1.veccore0.instr_log.dump
+core1.veccore1.instr_log.dump
+core2.veccore0.instr_log.dump
+core2.veccore1.instr_log.dump
+core3.veccore0.instr_log.dump
+core3.veccore1.instr_log.dump
+
+[info] [00000824] (PC: 0x1154a000) SCALAR : (Binary: 0x073a7fc0) MOV_XD_IMM XD:X29=0x7fc0, IMM:0x7fc0,
+[info] [00000825] (PC: 0x1154a004) SCALAR : (Binary: 0x077b0010) MOVK XD:X29=0x107fc0, IMM:0x10, UIMM:0x1,
 ```
 
-`profile_aiv_log0.toml` 列出 8 个 Block，编号为 0 至 7。非空的 `*.instr_log.dump` 共 8 份，分布在 `core0` 至 `core3` 的 `veccore0` 和 `veccore1`。本次未核对各文件与逻辑 Block 的对应关系。
+仿真记录与运行日志完全吻合：这是一个 `type = "AIV"`、`block_dim = 8`、`block_id` 为 0–7 的子任务；72 份 `*.instr_log.dump` 中恰好有 8 份非空，分布在 `core0` 至 `core3` 的 `veccore0` 和 `veccore1`。日志每行同时给出了程序计数器（`PC`）、32 位机器码（`Binary`）和指令名，具备与 Device ELF 直接比对的条件。
 
 ### 5.2 指令地址与内层代码的对应关系
 
-以下摘录 `core0.veccore0.instr_log.dump` 前两条记录的 PC、Binary 和指令名，以及 `obj.bin` 中 `.text` 起点 `0xe8`（十进制 232）处的前四个小端 32 位字。
+进一步检查 8 份非空日志的首条 PC 和样本末尾的 PC 顺序，并与 SIM 内层 ELF（`obj.bin`）`.text` 起点 `0xe8` 处的前 16 字节（小端 32 位字）对照：
 
-```text
-PC: 0x1154a000   Binary: 0x073a7fc0   MOV_XD_IMM
-PC: 0x1154a004   Binary: 0x077b0010   MOVK
-
-0000e8 073a7fc0 077b0010 029e3880 003bd781
+```bash
+for file in "$rt"/*.instr_log.dump; do
+  [ -s "$file" ] && head -n 1 "$file"
+done | grep -oE 'PC: 0x[[:xdigit:]]+' | sort | uniq -c
+tail -n 6 "$rt/core0.veccore0.instr_log.dump" | grep -oE 'PC: 0x[[:xdigit:]]+'
+od -Ax -tx4 -j $((0xe8)) -N 16 results/sim-build-extra/obj.bin
 ```
 
-8 份日志的首条 PC 均为 `0x1154a000`。同一份日志的 PC 未按地址递增排列，例如 `core0.veccore0.instr_log.dump` 末尾的 `0x1154a86c` 出现在 `0x1154a850` 之前。
+```text
+      8 PC: 0x1154a000
 
-本次比对假设 `0x1154a000` 对应内层 `.text + 0`。每条记录在 `obj.bin` 中的文件偏移按 `0xe8 + (PC - 0x1154a000)` 计算。比对范围为长度 `0x870` 的代码节，每次读取 4 字节，与日志中 `Binary` 的小端字节序列比较。下面的 Python 脚本遍历全部非空指令日志，按上述偏移公式逐条比对机器码，并统计匹配条数与覆盖到的不同指令位置。
+PC: 0x1154a864
+PC: 0x1154a860
+PC: 0x1154a86c
+PC: 0x1154a850
+PC: 0x1154a858
+PC: 0x1154a868
+
+0000e8 073a7fc0 077b0010 029e3880 003bd781
+0000f8
+```
+
+这里有两个关键信息：
+
+1. 8 份日志都从 `PC: 0x1154a000` 起步，而 `obj.bin` 在 `.text` 起点 `0xe8` 处的前两个 32 位字 `0x073a7fc0`、`0x077b0010` 正好与前两条指令（`0x1154a000`、`0x1154a004`）的 `Binary` 完全一致。
+2. 样本末尾 `0x1154a86c` 出现在 `0x1154a850` 之前，说明日志行并非按地址严格递增，比对时必须按每行自身的 PC 单独换算偏移。
+
+按 `0x1154a000` 对应 `.text + 0` 建立映射（即 `文件偏移 = 0xe8 + (PC - 0x1154a000)`），用 Python 脚本对全部 8 份非空指令日志做逐条校验（完整输出保存在 `results/sim-build-extra/trace-check.log`）：
 
 ```bash
 python3 - <<'PY' | tee results/sim-build-extra/trace-check.log
@@ -405,55 +604,65 @@ print("distinct offsets", len(seen), "of", len(code) // 4)
 PY
 ```
 
-输出列依次为文件名、日志行数和机器码匹配行数。以下摘录首尾两份日志的结果和去重统计，完整输出保存在 `results/sim-build-extra/trace-check.log`。
-
 ```text
 core0.veccore0.instr_log.dump 287 287
+core0.veccore1.instr_log.dump 287 287
+core1.veccore0.instr_log.dump 287 287
+core1.veccore1.instr_log.dump 287 287
+core2.veccore0.instr_log.dump 287 287
+core2.veccore1.instr_log.dump 287 287
+core3.veccore0.instr_log.dump 287 287
 core3.veccore1.instr_log.dump 287 287
 distinct offsets 287 of 540
 ```
 
-8 份非空日志各有 287 条记录，合计 2296 条，按上述映射比对全部匹配。内层 `.text` 共含 `0x870 / 4 = 540` 个四字节位置，8 份日志合计只涉及 287 个不同位置。未出现在日志中的位置未作指令比对。
+8 份非空日志各有 287 条指令，共 `8 × 287 = 2296` 条，按上述映射 100% 匹配 `.text` 中对应位置的机器码。整个 `.text` 节共有 `0x870 / 4 = 540` 个 4 字节指令槽位，本次执行覆盖了其中 287 个不同位置，直接证实 SIM 仿真器运行的就是内嵌在 `.aicore_binary` 中的 Device 指令。
 
 ## 6. 实验结论与文件位置
 
-本次对比使用 WSL2 上 CPU、SIM 的最终复测记录和云端 NPU 的历史记录。三种模式均以 `dav-2201` 为编译目标，发射 8 个逻辑 Block。
+本次基于 2026-12-21 WSL2 上的 CPU、SIM 复测结果和 2026-11-21 云端 NPU 历史记录，在 `dav-2201` 目标架构与 8 个逻辑 Block 条件下完成三模式对照。
 
 ### 实验结论
 
-- 三份脚本日志均记录到 `aclrtSynchronizeStream` 返回 0，Block 0 至 7 各打印一次 Hello World。CPU 的 8 条正文均出现在发射调用返回提示之前，SIM 和 NPU 的正文均出现在同步成功提示之后。记录能确认本例的输出和同步结果，不能据此还原各 Block 的实际执行时序。
-- CPU 在编译和链接时均使用 `--run-mode=cpu`。`main` 将本机 `hello_world()` 的地址传给 `RunKernelFunctionOnCpu`，由子进程调用该 x86-64 函数。CPU 产物也含完整的内嵌 ELF，仅凭 `.aicore_binary` 节的存在无法判断实际执行路径。8 份 `npuchk` 日志均报告 `set_ffts_base_addr` 不受支持。
-- SIM 与 NPU 的 Host 架构分别为 x86-64 和 AArch64，两个程序均通过 `__cce_rtKernelEagerLaunch` 发射内核。从两份构建产物中提取的 Device ELF 均为 7152 字节，`cmp` 确认内容逐字节一致。SIM 额外链接了 `libruntime_camodel.so` 和 `libnpu_drv_camodel.so`，运行时模型记录了 8 个 AIV Block。
-- SIM 的 2296 条指令记录均与内层代码对应位置的机器码相符，去重后涉及 287 个位置。云端未采集真机指令轨迹，无法验证两者的逐条执行顺序。此次没有做性能对照，仿真日志中的 `Total tick` 和 `Model RUN TIME` 不作为 NPU 耗时依据。
-- CPU 模式如何处理内嵌 ELF 仍未验证。后续可从 `cceModuleCtor` 的装载分支和 `aclrtBinaryLoadFromData` 的实际绑定入手，核对桩库的运行时调用记录。
+- **运行结果**：三种模式下，Host 7 步 ACL 调用和 `aclrtSynchronizeStream` 均返回 0，逻辑 Block 0 至 7 各打印一次 Hello World。CPU 模式的 8 行打印全部出现在发射调用返回之前，SIM 与 NPU 的正文均出现在 Stream 同步成功之后。
+- **CPU 模式**：从编译阶段起通过 `--run-mode=cpu` 进入独立路径。`main` 将本机 x86-64 函数 `hello_world()` 传给 `RunKernelFunctionOnCpu`，由其 `fork()` 出的 8 个子进程调用并由父进程 `waitpid` 同步回收。产物同时保留了 128376 字节的 Device ELF 与静态装载路径；8 份 `npuchk` 日志均报告发射前的 `set_ffts_base_addr` 不受支持。
+- **SIM 与 NPU 模式**：尽管 Host 架构分别为 x86-64 与 AArch64，两者内嵌的 Device ELF 均为 7152 字节且逐字节一致，Host 侧的注册链（`cceModuleCtor` → `__cce_rtLinkedDevBinaryEagerRegister` → `BishengDevBinaryEagerRegister` → `aclrtBinaryLoadFromData`）与发射链（`__cce_rtKernelEagerLaunch` → `AscendGetFuncFromBinary` / `AscendLaunchKernelWithHostArgs`）也一一对应。两者的主要分叉在链接阶段：SIM 额外链接了 `libruntime_camodel.so` 与 `libnpu_drv_camodel.so`。
+- **SIM 指令校验**：仿真器记录了一个包含 8 个逻辑 Block 的 AIV 子任务。8 份非空指令日志共 2296 条记录均与 Device ELF `.text` 对应位置的机器码一致，覆盖 540 个指令槽位中的 287 个。
+
+### 未验证事项
+
+- **动态调用时序与 CPU 桩库行为**：第 4 节的调用关系基于静态反汇编与重定位，未跟踪运行期间的函数调用时刻与动态符号绑定，也未核对 CPU 桩库在运行期如何处理内嵌的 Device ELF；后续可从 `cceModuleCtor` 与 `aclrtBinaryLoadFromData` 的运行期调用入手验证。
+- **调度细节、真机轨迹与性能**：终端日志行序不能还原 Block 的调度顺序与物理核分配，本次也未建立 `block_id` 与 8 份 `instr_log.dump` 的对应关系；云端未采集 NPU 指令轨迹，无法逐条比对 SIM 与真机的指令执行序列。本次只做功能与产物对照，SIM 日志中的 `Model RUN TIME`（5231.31 ms）和 `Total tick`（12508）不能用于推算真机耗时。
+- **调试节体积对照**：未单独开关 `-g` 量化它对 CPU 内嵌 Device ELF 体积（128376 字节 vs 7152 字节）的具体贡献。
 
 ### 文件位置
 
-以下列出本地保留的主要文件。CPU、SIM 的 `*-build/` 由脚本和运行库生成。NPU 原始文件按云端归档 `npu-build.tar.gz` 的清单整理到 `npu-build/`。三种模式的静态分析和比对结果分别保存在 `*-build-extra/`。文件归类后按新路径重新生成了 `compare-three.log`，六份摘要均未改变。
+以下原始记录与分析文件均保存在本地 `lab/hello_world/results/` 中：
 
 ```text
 lab/hello_world/results/
-├── cpu-build/                         本地 CPU 脚本及运行库生成
+├── cpu-build/                         本地 CPU 脚本及调试库产物
 │   ├── build/、configure.log、build.log、run.log
+│   ├── build/CMakeFiles/demo.dir/hello_world.cpp.o.d
 │   └── cceprint/、npuchk/、stub_reg.log
-├── sim-build/                         本地 SIM 脚本及仿真器生成
+├── sim-build/                         本地 SIM 脚本及仿真器产物
 │   ├── build/、configure.log、build.log、run.log
 │   └── runtime/                       profile_*.toml、*.dump
-├── npu-build/                         云端原始记录
+├── npu-build/                         云端原始记录（自 npu-build.tar.gz 整理）
 │   └── build/、configure.log、build.log、run.log
-├── cpu-build-extra/                   本地手工分析
+├── cpu-build-extra/                   CPU 静态分析产物
 │   ├── headers.log、dynamic.log、sections.log、symbols.log
 │   ├── obj.bin、demo.bin、inner-*.log
 │   └── host-disasm.log、host-gnu.log
-├── sim-build-extra/
+├── sim-build-extra/                   SIM 静态分析与比对产物
 │   ├── headers.log、dynamic.log、sections.log、symbols.log
 │   ├── obj.bin、demo.bin、inner-*.log
 │   ├── host-disasm.log、object-disasm.log
 │   └── compare-three.log、trace-check.log
-└── npu-build-extra/
+└── npu-build-extra/                   NPU 静态分析产物
     ├── headers.log、dynamic.log、sections.log、symbols.log
-    ├── obj.bin、demo.bin、inner-*.log、compare.log 等
-    └── host-disasm.log、object-disasm.log    本次补做的反汇编
+    ├── obj.bin、demo.bin、inner-*.log、compare.log
+    └── host-disasm.log、object-disasm.log
 ```
 
-`results/` 仅保存在本地。脚本复跑会改写同名日志和构建目录，保留旧结果时需将对应的 `*-build/` 和 `*-build-extra/` 配对归档。换用其他构建产物复查时，节偏移、代码长度和仿真指令的起始 PC 以对应轮次的记录为准。
+本地 CANN 9.1.0 头文件 `cpu_debug_launch.h` 与 `kern_fwk.h` 位于 `$ASCEND_HOME_PATH/tools/tikicpulib/lib/include/`。复跑脚本会覆写同名目录，若需保留本轮数据，需将 `*-build/` 与 `*-build-extra/` 成对归档；更换构建产物复核时，地址、节偏移和起始 PC 以对应轮次记录为准。
