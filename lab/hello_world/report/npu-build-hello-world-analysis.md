@@ -466,6 +466,17 @@ $ readelf -W -l "$demo"
 
 `INTERP` 指定 `/lib/ld-linux-aarch64.so.1`。`__aicore_rel_binary` 落在只读的 02 段，`.aicore_binary` 和 `.data` 同在可读写的 05 段。用 05 段的 `Offset` 和 `VirtAddr` 换算，`0x32e30 + (0x62f00 - 0x62e30) = 0x32f00`，与 `.aicore_binary` 的文件偏移一致。
 
+```text
+File (Offset)                           Virtual Memory (VirtAddr)
+0x32e30 +-------------------------+     0x62e30 +-------------------------+
+        | Segment 05 start (.data)|  ========>  | Segment 05 start (.data)|
+        |        + 0xd0           |             |        + 0xd0           |
+0x32f00 +-------------------------+     0x62f00 +-------------------------+
+        | .aicore_binary          |  ========>  | .aicore_binary          |
+        +-------------------------+             +-------------------------+
+        (0x32e30 + 0xd0 = 0x32f00)              (0x62f00 - 0x62e30 = 0xd0)
+```
+
 ### 6.2 `demo` 中的指针与长度
 
 确认两节落在同一个可读写加载段后，再检查 `demo` 中的动态重定位记录和 `.data` 内容，看目标文件里的静态重定位被链接器改写成了什么。`$extra/demo-relocations.log` 中有一条加数为 `0x62f00` 的动态重定位记录。以下摘录该条记录和 `$extra/demo-data.log` 中的完整 `.data` 内容。
