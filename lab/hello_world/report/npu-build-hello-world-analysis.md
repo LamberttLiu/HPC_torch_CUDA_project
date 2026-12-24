@@ -580,7 +580,7 @@ GNU readelf 2.42 将内层文件识别为 `EXEC`，`Machine` 显示 `<unknown>: 
 
 ## 8. 实验结论与文件位置
 
-本次使用 CANN 9.1.0，以 `dav-2201` 为编译目标，在云端构建并运行了 Hello World。结合两次运行记录和回传的构建产物，得到以下结果。
+本次使用 CANN 9.1.0，以 `dav-2201` 为编译目标，在云端构建并运行了 Hello World。结合两次运行记录和回传的构建产物，得到以下结论。
 
 ### 实验结论
 
@@ -588,6 +588,43 @@ GNU readelf 2.42 将内层文件识别为 `EXEC`，`Machine` 显示 `<unknown>: 
 - 毕昇编译生成的 `hello_world.cpp.o` 已同时包含 AArch64 的 Host 代码和完整的 Device ELF。链接成 `demo` 后，`.aicore_binary` 的文件偏移从 `0x700` 变为 `0x32f00`。从两个文件中分别提取该节，长度均为 7152 字节，`cmp` 确认内容逐字节一致。
 - 外层目标文件中的 `hello_world` 占 64 字节，内层 Device ELF 中的 `hello_world()` 占 2160 字节。符号表和重定位记录表明，Host 侧的 `fatbinDataPtr` 引用内层 ELF 的起点，`fatbinDataLength` 记录整份 ELF 的长度，因此该引用范围还包括 ELF 头、数据和内核元数据。
 - 本次未检查毕昇内部的编译步骤，也未读取运行中的进程内存。装载后的指针值由 `demo` 中的动态重定位记录推导得出。设备程序何时注册、何时加载到 NPU，仍需结合读取指针和长度的代码及运行时调用记录确认。
+
+可以用视化图，把文件的构建和嵌入关系画出来：
+
+```mermaid
+flowchart TD
+    A[hello_world.cpp.o] --> B[bisheng 驱动链接]
+    B --> C
+
+    subgraph C["demo（ET_DYN / PIE）"]
+        D[main]
+        E[hello_world Host 函数]
+        F[UND aclInit]
+        G[UND aclrtBinaryLoadFromData]
+        H[UND aclrtLaunchKernelWithHostArgs]
+        I[".aicore_binary<br/>内嵌 Device ELF"]
+        D --> E
+        D --> F
+        E --> G
+        E --> H
+    end
+
+    subgraph J["Ascend 运行时相关共享库"]
+        K[libascendcl.so]
+        L[libruntime.so]
+        M[其他共享库]
+    end
+
+    F -.动态绑定.-> J
+    G -.动态绑定.-> J
+    H -.动态绑定.-> J
+    I -.提供设备侧二进制.-> N[NPU Kernel 执行]
+    J --> N
+
+    style C fill:#e8f1ff,stroke:#2563eb
+    style J fill:#fff3dc,stroke:#d97706
+    style I fill:#dcfce7,stroke:#16a34a
+```
 
 ### 文件位置
 
