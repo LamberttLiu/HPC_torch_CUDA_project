@@ -6,7 +6,7 @@ description: 对照 compile_link_load 和 Hello World 实验，速查 x86-64 反
 
 # 附录：x86-64 汇编与执行模型速查
 
-读 [第 1 部分](01_obj_from_src_to_elf.md) 的 `main.s` 时，可查第 2、3 节的寄存器和语法。读 [第 3 部分](03_link_and_relocation.md) 的重定位时，可查第 4、5 节的地址计算和指令对照。[Hello World 实验](../../hello_world/report/cpu-sim-npu-hello-world-analysis.md) 中的函数传参和间接调用见第 6 节。
+读 [第 1 部分](01_obj_from_src_to_elf.md) 的 `main.s` 时，可查第 2、3 节的寄存器和语法。读 [第 3 部分](03_link_and_relocation.md) 的重定位时，可查第 4、5 节的地址计算和指令对照。[Hello World 实验](../../hello_world/README.md) 中的函数传参和间接调用见第 6 节。
 
 ## 1. CPU 眼里的两样东西：寄存器与内存
 
@@ -100,7 +100,7 @@ x86-64 的寄存器名字沿自 16 位 → 32 位 → 64 位的架构演进，�
 
 ## 6. Hello World 的函数传参与间接调用
 
-在 [Hello World 报告第 4.1 节](../../hello_world/report/cpu-sim-npu-hello-world-analysis.md#41-cpu-模式的本机函数调用) 中，`main` 先把 `hello_world` 的地址作为参数传给 `RunKernelFunctionOnCpu`。下表按执行顺序摘录 CPU 模式的 `host-gnu.log`，省略中间指令和模板参数。
+在 [CPU 报告第 2.2 节](../../hello_world/report/cpu-build-hello-world-analysis.md#22-发射点与本机函数) 中，`main` 先把 `hello_world` 的地址作为参数传给 `RunKernelFunctionOnCpu`。下表按执行顺序摘录 CPU 模式的 `host-gnu.log`，省略中间指令和模板参数。
 
 | 位置 | 指令 | 读法 |
 | --- | --- | --- |
@@ -115,6 +115,6 @@ x86-64 的寄存器名字沿自 16 位 → 32 位 → 64 位的架构演进，�
 
 > [!TIP]
 > **为什么 SIM 模式用 `%esi` 传 8？**
-> 本例遵循 Linux x86-64 的 System V 调用约定，前三个整数或指针参数依次用 `%rdi`、`%rsi`、`%rdx` 传递。CPU 模式下 Block 数排第三，用 `%edx`。[第 4.3 节](../../hello_world/report/cpu-sim-npu-hello-world-analysis.md#43-sim-与-npu-的内核发射及注册调用) 中 SIM 调用的是 `__cce_rtKernelEagerLaunch`，Block 数排第二，所以看到 `movl $8,%esi`。同表的 NPU Host 使用 AArch64，`mov w1, #8` 也传递第二个参数，目的寄存器写在左边。
+> 本例遵循 Linux x86-64 的 System V 调用约定，前三个整数或指针参数依次用 `%rdi`、`%rsi`、`%rdx` 传递。CPU 模式下 Block 数排第三，用 `%edx`。[Host 发射点对照表](../../hello_world/README.md#host-发射点) 中 SIM 调用的是 `__cce_rtKernelEagerLaunch`，Block 数排第二，所以看到 `movl $8,%esi`。同表的 NPU Host 使用 AArch64，`mov w1, #8` 也传递第二个参数，目的寄存器写在左边。
 
 读这两份未链接的 `.o` 时，SIM 的 `callq 0x412` 和 NPU Host 的 `bl 0x454` 都是函数调用。要确认调用目标，看紧随其后的重定位记录。两处记录都指向 `__cce_rtKernelEagerLaunch`，指令旁的数字只是按尚未填好的位移算出的临时结果。

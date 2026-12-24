@@ -60,7 +60,7 @@ sequenceDiagram
 - 装载接口（如 `aclrtBinaryLoadFromData`）只关心 Device 二进制的地址和长度，负责产出二进制句柄；
 - 发射接口（如 `aclrtLaunchKernelWithHostArgs`）则接收函数句柄、Block 数、Stream 和调用参数，负责发起这一次具体执行。
 
- 编译器针对 `<<<...>>>` 生成的内部包装调用，本质上也是在串起这两步（具体反汇编调用链见[三模式对比报告](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#43-sim-与-npu-的内核发射及注册调用)）。
+ 编译器针对 `<<<...>>>` 生成的内部包装调用，本质上也是在串起这两步（具体反汇编调用链见[Host 发射点对照](../../lab/hello_world/README.md#host-发射点)）。
 
 ## 一个任务与八个 Block：任务内分工与任务间次序
 
@@ -77,7 +77,7 @@ Hello World 里的发射语句没有显式输入输出参数，`8` 指定的是�
 
 1. **发射调用返回**　只说明 Host 已经把任务成功投递进运行时的提交队列，不代表 Device 已经算完，甚至不代表 Device 已经开始执行。
 2. **`aclrtSynchronizeStream(stream)` 成功返回**　这才真正保证此前提交到**这条指定 Stream** 上的任务已经全部执行完毕。其他 Stream 上的独立任务可能仍在运行。
-3. **终端看到 Kernel 的打印输出**　Device 侧执行打印语句，和打印文本刷新回传到 Host 终端，是两个独立的异步事件。在[三份运行日志](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#22-脚本运行结果)中，SIM 和 NPU 的 Hello World 正文都出现在同步成功提示之后——仅凭这两行的相对位置，并不能断定 Kernel 是在同步之后才执行的。
+3. **终端看到 Kernel 的打印输出**　Device 侧执行打印语句，和打印文本刷新回传到 Host 终端，是两个独立的异步事件。在[三份运行日志](../../lab/hello_world/README.md#脚本运行结果)中，SIM 和 NPU 的 Hello World 正文都出现在同步成功提示之后——仅凭这两行的相对位置，并不能断定 Kernel 是在同步之后才执行的。
 
 另外，本地 CPU 调试模式里，父进程会通过 `waitpid` 等待子进程退出，相当于把发射调用改成了同步等待。调试输出虽然方便核对逻辑，但不能拿它的返回时机和日志顺序去估计真机 NPU 的异步行为（详见[三种运行模式的执行路径](execution_modes.md)）。
 
@@ -102,7 +102,7 @@ Hello World 不涉及张量输入输出。如果换成真实算子，比如向�
 ## 参考资料与实验边界
 
 - **官方资料**：昇腾 [Stream 说明](https://www.hiascend.com/doc_center/source/zh/canncommercial/900/programug/acldevg/runtime_doc_dev_0011.html)、[显式同步说明](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/910beta1/programug/acldevg/runtime_doc_dev_0014.html)，以及本地 CANN 9.1.0 的 `include/acl/acl_rt.h`。
-- **实验依据**：[hello_world.cpp](../../lab/hello_world/src/hello_world.cpp)、[CPU、SIM 与 NPU 对比报告](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md)（运行日志与反汇编记录）。
+- **实验依据**：[hello_world.cpp](../../lab/hello_world/src/hello_world.cpp)、[CPU、SIM 与 NPU 对比](../../lab/hello_world/README.md)（运行日志与发射点对照）。
 - **适用范围与待验证**：本文基于 CANN 9.1.0（编译目标 `dav-2201`）的 Hello World 实验说明常规异构协作模型，未实测本次 Host 与 Device 的重叠执行时间；编译器内部生成的符号与调用细节以具体产物为准。向量加一节为基于该模型的数据依赖推演，尚未执行实际算子实验，实际采用的拷贝接口、内存类型和同步方式需结合目标 Device 与运行环境确定。
 
 另见 [三种运行模式的执行路径](execution_modes.md) · [构建、封装与装载](build_and_load.md)

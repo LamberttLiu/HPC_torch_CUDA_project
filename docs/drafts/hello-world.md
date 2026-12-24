@@ -8,14 +8,14 @@ aliases:
 writing_status: 初稿完成，配图已完成，待发布审核
 publication_status: 未发布
 to_do_list:
-  - 本篇只追踪 CANN 9.1.0、dav-2201 下 Hello World 的构建和功能执行。lab/hello_world/report/ 下的 NPU 构建报告与三模式对比报告已覆盖所需证据，无需新增实验。
+  - 本篇只追踪 CANN 9.1.0、dav-2201 下 Hello World 的构建和功能执行。lab/hello_world/report/ 下的 CPU、SIM、NPU 三份报告已覆盖所需证据，无需新增实验。
   - 逐节对照实验报告，核对正文和图注中的技术结论、关键数据及适用范围。
   - 通读全文，统一术语，精简重复表述，检查段落衔接。
   - 核对外部链接、引用内容和资料版本，查证图 3 参考素材 cuda_streams.png 的作者、原始链接及许可。
   - 在手机上预览六张插图、公式和代码，检查缩放后的可读性。
   - 发布前检查目标平台的排版、图片显示和链接跳转，确认未泄露私密信息。
 start_time: 2026-11-01
-last_edit_time: 2026-12-23
+last_edit_time: 2026-12-24
 description: 从无卡电脑和云端真机上相同的八行打印出发，在 AArch64 程序中找到 Device ELF，沿着 Host 的发射与同步调用，辨认 CPU、SIM 和 NPU 各自执行的代码。
 ---
 
@@ -166,7 +166,7 @@ hello_world<<<8, 0, stream>>>();
 | 运行时怎样拿到整份 Device 程序？ | `.init_array` 触发的初始化函数进入注册分支，读出 `fatbinDataPtr` 和 `fatbinDataLength`，经注册函数传给 `aclrtBinaryLoadFromData`。 |
 | 这次启动要执行哪个函数？ | `main` 取得外层 `hello_world` 的地址，设置 Block 数 8，调用 `__cce_rtKernelEagerLaunch`。沿正常分支能找到查找函数和发射任务的调用。 |
 
-[构建、封装与装载](../../knowledge/heterogeneous_execution/build_and_load.md)把前面找到的 7152 字节和装载流程完整串了起来。[发射点的反汇编](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#43-sim-与-npu-的内核发射及注册调用)也解开了另一个疑问：外层那个同名函数的地址确实在发射点出现了，接下来 Host 调用的是运行时的发射函数，CPU 不需要跳进内层的 2160 字节去执行 NPU 指令。
+[构建、封装与装载](../../knowledge/heterogeneous_execution/build_and_load.md)把前面找到的 7152 字节和装载流程完整串了起来。[发射点的反汇编](../../lab/hello_world/README.md#host-发射点)也解开了另一个疑问：外层那个同名函数的地址确实在发射点出现了，接下来 Host 调用的是运行时的发射函数，CPU 不需要跳进内层的 2160 字节去执行 NPU 指令。
 
 把“装载程序”和“提交任务”分开，还有一个好处。假设接着再发射一次同样的 Kernel，把 Block 数改成 4，变的是这次任务的分工；核函数里读取编号和打印的逻辑完全可以沿用。程序描述要做什么，每次发射再给出这一轮的参数、Block 数和 Stream。
 
@@ -217,7 +217,7 @@ process_exit=1
 
 `500000` 是这次 `aclInit` 的返回码，`1` 来自 `main()` 里初始化失败时执行的 `return 1`。程序连选择 Device 那一步都没走到，自然看不到 Kernel 打印。
 
-开头本地能打印的两次运行，分别选了 `cpu` 和 `sim` 重新构建。它们和云端的程序都叫 `demo`。现在把[三次构建与运行记录](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md)放在一起，顺着相同的启动语句各走一遍。
+开头本地能打印的两次运行，分别选了 `cpu` 和 `sim` 重新构建。它们和云端的程序都叫 `demo`。现在把[三次构建与运行记录](../../lab/hello_world/README.md)放在一起，顺着相同的启动语句各走一遍。
 
 ![同一份源码分别构建三个 demo。CPU 调用本机函数，SIM 由 Host 上的仿真模型执行 Device 指令，NPU 由物理芯片执行 Device 指令](../assets/figures/gen/01-fig4-run-paths.png)
 
@@ -227,17 +227,17 @@ process_exit=1
 
 读完第二节，很容易想到一个区分模式的办法：去找 `.aicore_binary`，有这个节的就是 Device 版本，没有的就是 CPU 版本。
 
-实际一查，[三份程序都有这个节](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#32-内嵌二进制的提取和比较)。从 CPU 版里还能提取出一份完整的 Device ELF，足有 128376 字节，比真机版里的 7152 字节大得多。怎么判断这次打印究竟用到了哪份代码？
+实际一查，[三份程序都有这个节](../../lab/hello_world/README.md#内嵌的-device-elf)。从 CPU 版里还能提取出一份完整的 Device ELF，足有 128376 字节，比真机版里的 7152 字节大得多。怎么判断这次打印究竟用到了哪份代码？
 
 还是看 `main()` 执行到启动语句时，把函数地址交给了谁。
 
-CPU 版本在编译和链接时都使用了 `--run-mode=cpu`，链接了 CPU 调试库。在[这份程序的发射点](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#41-cpu-模式的本机函数调用)，`main` 把一个函数指针（function pointer）和数字 8 交给了 `RunKernelFunctionOnCpu`。顺着指针找到的 `hello_world()` 就在外层 x86-64 程序里，它会读取 Block 信息，最后跳到本机的 `printf`。
+CPU 版本在编译和链接时都使用了 `--run-mode=cpu`，链接了 CPU 调试库。在[这份程序的发射点](../../lab/hello_world/report/cpu-build-hello-world-analysis.md#22-发射点与本机函数)，`main` 把一个函数指针（function pointer）和数字 8 交给了 `RunKernelFunctionOnCpu`。顺着指针找到的 `hello_world()` 就在外层 x86-64 程序里，它会读取 Block 信息，最后跳到本机的 `printf`。
 
 调试库的实现也能和日志对上：父进程创建子进程，子进程通过刚才那个指针调用函数，父进程等待它们退出。本次日志里有 8 个子进程的退出记录，全部八行 Hello World 都出现在 Host 提示启动调用返回之前。拿这次 CPU 调试的先后顺序去推测真机上的异步执行，就会得出错误的判断。
 
 那 `main()` 里的 Device 选择、流同步为什么也能成功？这份 CPU 程序还链接了 `libcpudebug_acl_stub.so`。调试环境用桩函数（stub）替代部分 ACL 操作，让 Host 代码在没有物理 NPU 时也能往下走。因此，即便日志里出现了 `aclrtSetDevice: ret=0`，也不能据此认定程序访问了真机。
 
-现在可以确认，打印用到了 Host 上的函数。而且[八份调试检查日志](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#42-cpu-模式的二进制引用与调试日志)都报告 `set_ffts_base_addr` 不受支持。可见，即使打印完全符合预期，也要留意调试环境覆盖了哪些操作。
+现在可以确认，打印用到了 Host 上的函数。而且[八份调试检查日志](../../lab/hello_world/report/cpu-build-hello-world-analysis.md#32-调试日志)都报告 `set_ffts_base_addr` 不受支持。可见，即使打印完全符合预期，也要留意调试环境覆盖了哪些操作。
 
 ## SIM 仿真能把运行记录对回文件里的指令
 
@@ -245,11 +245,11 @@ SIM 也运行在这台电脑上。换成 SIM 之后，还能找到刚才那个�
 
 在 SIM 和 NPU 两份目标文件中，发射点都调用了第三节见过的 `__cce_rtKernelEagerLaunch`。更有意思的是，把它们各自带着的 Device ELF 取出来，用 `cmp` 再比较一次，**两份 7152 字节的 Device 程序逐字节一致**。这次比较跨越了两台机器，外层程序一个面向 x86-64，一个面向 AArch64。
 
-两条路径的分歧在链接时就能看出来。SIM 的[动态依赖](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#31-外层-elf-类型与直接依赖)里多了 `libruntime_camodel.so` 和 `libnpu_drv_camodel.so`。运行时，Host 上的仿真模型启动，记录了一项包含 8 个 Block 的 AIV 向量任务，最终正常停止。云端则由物理 NPU 执行任务。
+两条路径的分歧在链接时就能看出来。SIM 的[动态依赖](../../lab/hello_world/report/sim-build-hello-world-analysis.md#21-仿真库与动态依赖)里多了 `libruntime_camodel.so` 和 `libnpu_drv_camodel.so`。运行时，Host 上的仿真模型启动，记录了一项包含 8 个 Block 的 AIV 向量任务，最终正常停止。云端则由物理 NPU 执行任务。
 
 模型还留下了指令日志。前面我们只能说 Device ELF 藏在文件里，现在终于可以反过来问一句：**模型记录下来的指令，能在那份 ELF 里找到吗？**
 
-不必先学会读汇编。拿[前两条记录](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#52-指令地址与内层代码的对应关系)来说，先看程序计数器（PC）和该地址上读到的机器码 `Binary` 就够了。
+不必先学会读汇编。拿[前两条记录](../../lab/hello_world/report/sim-build-hello-world-analysis.md#42-从指令地址换算文件偏移)来说，先看程序计数器（PC）和该地址上读到的机器码 `Binary` 就够了。
 
 ```text
 PC: 0x1154a000   Binary: 0x073a7fc0   MOV_XD_IMM
@@ -270,7 +270,7 @@ PC: 0x1154a004   Binary: 0x077b0010   MOVK
 
 # 五、打印出 Hello World，究竟证明了什么？
 
-如果只看到一张八行 Hello World 的截图，还不足以判断一次真机验证是否通过——我们还需要对照构建记录（确认模式与运行机器）、上下几行的发射与同步返回值，以及每个编号的出现次数。把这套检查用到[三份脚本日志](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#22-脚本运行结果)上，情况是这样的：
+如果只看到一张八行 Hello World 的截图，还不足以判断一次真机验证是否通过——我们还需要对照构建记录（确认模式与运行机器）、上下几行的发射与同步返回值，以及每个编号的出现次数。把这套检查用到[三份脚本日志](../../lab/hello_world/README.md#脚本运行结果)上，情况是这样的：
 
 | 模式 | 谁执行了打印逻辑 | 日志中 Block 正文出现的顺序 | Stream 同步返回值 |
 | --- | --- | --- | --- |
@@ -318,4 +318,4 @@ $$
 
 - **环境与样本范围**：本文构建与运行记录均使用 CANN 9.1.0，编译目标为 `dav-2201`。本地 CPU 和 SIM 模式运行在 x86-64 的 WSL2 环境下，云端 NPU 运行在 AArch64 Host 上，实际 NPU 型号未记录。文中的节名、编译器生成符号和字节布局仅代表本次样例，不同 CANN 版本或构建配置可能采用不同的 Fatbin 组织方式。
 - **静态分析与未验证范围**：文中装载后的 Host 指针值（`B + 0x62f00`）由重定位记录推导得出，未读取运行中进程的内存；注册分支的实际触发时刻、Device 最终装载地址以及 CPU 桩库对内嵌 Device ELF 的具体处理过程均未动态跟踪；云端未采集真机指令轨迹，也未进行 Kernel 单独计时。无卡 `npu` 模式失败测试中，单凭返回码 `500000` 也不能把原因唯一归结为缺少物理硬件。
-- **复核与扩展阅读**：动手复核可从 [Hello World 源码](../../lab/hello_world/src/hello_world.cpp)和 [CPU](../../lab/hello_world/cpu-build.sh)、[SIM](../../lab/hello_world/sim-build.sh)、[NPU](../../lab/hello_world/npu-build.sh) 三份构建脚本开始。[NPU 实验报告](../../lab/hello_world/report/npu-build-hello-world-analysis.md)第 3 至 7 节保留了从节表提取 Device ELF、追踪指针和比对字节的过程；[三模式实验报告](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md)第 2 至 5 节可以核对运行日志、发射调用与仿真指令。按问题查阅机制说明，见[异构程序的构建与执行](../../knowledge/heterogeneous_execution/README.md)。
+- **复核与扩展阅读**：动手复核可从 [Hello World 源码](../../lab/hello_world/src/hello_world.cpp)和 [CPU](../../lab/hello_world/cpu-build.sh)、[SIM](../../lab/hello_world/sim-build.sh)、[NPU](../../lab/hello_world/npu-build.sh) 三份构建脚本开始。[NPU 实验报告](../../lab/hello_world/report/npu-build-hello-world-analysis.md)第 3 至 7 节保留了从节表提取 Device ELF、追踪指针和比对字节的过程；[CPU 实验报告](../../lab/hello_world/report/cpu-build-hello-world-analysis.md)记录了本机函数调用和进程分工，[SIM 实验报告](../../lab/hello_world/report/sim-build-hello-world-analysis.md)给出了仿真指令比对过程。按问题查阅机制说明，见[异构程序的构建与执行](../../knowledge/heterogeneous_execution/README.md)。

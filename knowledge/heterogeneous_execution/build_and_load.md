@@ -70,7 +70,7 @@ hello_world.cpp.o / demo                  外层 Host ELF（本例为 AArch64）
 
 完成这一步后，等程序真正执行到 `main()` 里的 `<<<...>>>` 时，运行时就已经持有了 Device 二进制句柄，只需查到目标核函数入口并提交本次任务即可（注册与发射的分工见[Host 与 Device 的分工](host_and_device.md)）。顺带一提，CPU 模式产物里同样保留了 `.aicore_binary` 和装载相关代码，但本例打印时实际执行的是本机函数（见[三种运行模式的执行路径](execution_modes.md)）。
 
-这一条自动注册调用链的符号表、重定位与反汇编核对记录，见 [NPU 构建报告第 5.2 节](../../lab/hello_world/report/npu-build-hello-world-analysis.md#52-目标文件中的符号位置)与[三模式对比报告第 4.3 节](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md#43-sim-与-npu-的内核发射及注册调用)。
+这一条自动注册调用链的符号表、重定位与反汇编核对记录，见 [NPU 构建报告第 5.2 节](../../lab/hello_world/report/npu-build-hello-world-analysis.md#52-目标文件中的符号位置)与[Host 发射点与注册路径对照](../../lab/hello_world/README.md#host-发射点)。
 
 ## 横向对比：与 CUDA fatbinary 可以类比到哪里？
 
@@ -96,7 +96,7 @@ hello_world.cpp.o / demo                  外层 Host ELF（本例为 AArch64）
 
 ## 参考资料与实验边界
 
-- **实验依据**：[NPU 构建与产物分析](../../lab/hello_world/report/npu-build-hello-world-analysis.md)（CANN 9.1.0，AArch64 Host，编译目标 `dav-2201`，真机具体型号未记录）、[CMakeLists.txt](../../lab/hello_world/src/CMakeLists.txt)、[CPU、SIM 与 NPU 对比报告](../../lab/hello_world/report/cpu-sim-npu-hello-world-analysis.md)；ELF、重定位与进程装载的基础实验见[编译、链接与装载](../../lab/compile_link_load/README.md)。
+- **实验依据**：[NPU 构建与产物分析](../../lab/hello_world/report/npu-build-hello-world-analysis.md)（CANN 9.1.0，AArch64 Host，编译目标 `dav-2201`，真机具体型号未记录）、[CMakeLists.txt](../../lab/hello_world/src/CMakeLists.txt)、[CPU、SIM 与 NPU 对比](../../lab/hello_world/README.md)；ELF、重定位与进程装载的基础实验见[编译、链接与装载](../../lab/compile_link_load/README.md)。
 - **官方资料**：[Ascend C 编译说明](https://asc.gitcode.com/guide/programming_guide/compilation_and_execution/operator_compilation/ai_core_operator_compilation.html)、[NVCC 编译流程及 Fatbinaries](https://docs.nvidia.com/cuda/cuda-compiler-driver-nvcc/index.html)、[CUDA Binary Utilities](https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html)。
 - **适用范围与待验证**：
   - 仅凭最终产物无法还原毕昇内部生成的临时文件，也不能认定所有构建配置或工具链版本都采用相同的节名与单份 ELF 布局。
