@@ -7,14 +7,15 @@
 /AGENTS.md
 /AGENT.md
 
-# Private writing inbox; keep the Obsidian path locally
-/planning/inbox/
-
-# Existing independently managed website and its export
-/sites/
-
-# Reproducible platform exports
-/publishing/exports/
+# Private research, writing and publishing (same local Obsidian paths)
+/planning/
+/knowledge/
+/docs/drafts/
+/docs/README.md
+/docs/ARTICLE_TEMPLATE.md
+/docs/assets/figures/plans/
+/lab/report-writing.md
+/publishing/
 
 # Build products and environment caches
 **/build/

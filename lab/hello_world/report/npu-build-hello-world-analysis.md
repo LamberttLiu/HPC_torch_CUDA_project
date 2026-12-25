@@ -1,6 +1,6 @@
 ---
 experiment_time: 2026-11-21
-last_edit_time: 2026-12-24
+last_edit_time: 2026-12-25
 description: 记录 Ascend C Hello World 在云端 NPU 上的构建和运行结果，以及在本地对目标文件和可执行文件所做的静态分析。
 conclusion: 在云端 NPU 上，手动执行和脚本运行的 Stream 同步均成功，8 个逻辑 Block 各打印一次 Hello World。毕昇在编译阶段已将完整的 Device ELF 嵌入 Host 目标文件。链接后，Device ELF 的文件偏移从 0x700 变为 0x32f00，7152 字节的内容逐字节一致。
 ---
@@ -670,7 +670,7 @@ lab/hello_world/
 ## 参考资料
 
 - [编译、链接与装载](../../compile_link_load/README.md)
-- [异构程序的构建、封装与装载](../../../knowledge/heterogeneous_execution/build_and_load.md)
+- [CPU、SIM 与 NPU 的 Host 发射点对照](../README.md#host-发射点)
 - [ELF 类型定义](https://refspecs.linuxfoundation.org/elf/gabi4+/ch4.eheader.html)
 - [glibc 标志定义](https://github.com/bminor/glibc/blob/master/elf/elf.h)
 - [ELF gABI 程序头与加载段](https://gabi.xinuos.com/elf/08-pheader.html)
