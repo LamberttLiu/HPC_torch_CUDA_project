@@ -1,18 +1,34 @@
-# 文档插图规范与生成流程
+# 技术插图与绘图源码
 
-本目录统一维护草稿与定稿的插图：plans 保存逐篇规划，src 保存绘图代码，gen 保存同名 PNG／SVG。正文定稿时共用同一套材料；实验设计、原始数据和结果分析保留在 lab。本目录保存自绘与外部参考插图，品牌横幅与标识归入 [brand](../brand/README.md)。
+[绘图脚本](src/)与[导出图片](gen/)按文件名对应。每张图提供 PNG 和 SVG，修改图中文字或数据后可用 [render.py](render.py) 重新生成。项目横幅见[品牌素材](../brand/README.md)。
 
-# 逐篇插图规划
-
-| 篇次 | 规划入口 | 当前范围 |
+| 主题 | 示例图片 | 源码 |
 | --- | --- | --- |
-| 01 | [Hello World](plans/01-hello-world.md) | 六张插图，涵盖异构执行、构建产物、指令映射与向量加尾块 |
-| 02 | [硬件数据流](plans/02-hardware-dataflow.md) | 当前正文图 1—7，架构来源与图注待核对项 |
-| 04 | [Tiling](plans/04-tiling.md) | 接收原 02 图 8，作为容量说明候选素材 |
-| 09 | [Matmul](plans/09-matmul.md) | 接收原 02 图 9—10，说明输出块、重读和部分和 |
-| 11 | [Roofline](plans/11-roofline.md) | 接收原 02 图 11 与尚未生成的图 12 设计 |
+| Host 与 Device 之间的数据流 | [PNG](gen/01-fig1-cpu-npu-dataflow.png) · [SVG](gen/01-fig1-cpu-npu-dataflow.svg) | [绘图脚本](src/01-fig1-cpu-npu-dataflow.py) |
+| 链接前后的 Device ELF | [PNG](gen/01-fig2-elf-fatbin-reloc.png) · [SVG](gen/01-fig2-elf-fatbin-reloc.svg) | [绘图脚本](src/01-fig2-elf-fatbin-reloc.py) |
+| Host 发射与流同步 | [PNG](gen/01-fig3-host-kernel.png) · [SVG](gen/01-fig3-host-kernel.svg) | [绘图脚本](src/01-fig3-host-kernel.py) |
+| CPU、SIM 和 NPU 的执行路径 | [PNG](gen/01-fig4-run-paths.png) · [SVG](gen/01-fig4-run-paths.svg) | [绘图脚本](src/01-fig4-run-paths.py) |
+| SIM 指令地址与文件偏移 | [PNG](gen/01-fig5-sim-pc-elf-mapping.png) · [SVG](gen/01-fig5-sim-pc-elf-mapping.svg) | [绘图脚本](src/01-fig5-sim-pc-elf-mapping.py) |
+| 向量加的尾块 | [PNG](gen/01-fig6-vector-add-tail.png) · [SVG](gen/01-fig6-vector-add-tail.svg) | [绘图脚本](src/01-fig6-vector-add-tail.py) |
+| 硬件数据流、分块与性能模型 | [存储路径](gen/02-fig6-memory-paths.png) · [矩阵分块](gen/02-fig9-output-tiling.png) · [Roofline](gen/02-fig11-cube-roofline.png) | [共用绘图代码](src/dataflow_figures.py) |
 
-只为已有具体图示设计建立规划，不按 16 篇目录预建空文件。每篇的图号、正文位置、画法、来源、证据边界和生成记录放入 plans，本页只维护共用规范与流程。
+## 读图依据
+
+`01` 组的 ELF 偏移和长度取自 [NPU 构建产物](../../../lab/hello_world/report/npu-build-hello-world-analysis.md#71-比较链接前后的字节)。三种执行路径见 [Hello World 对照实验](../../../lab/hello_world/README.md)，指令地址换算见 [SIM 日志分析](../../../lab/hello_world/report/sim-build-hello-world-analysis.md#42-从指令地址换算文件偏移)。尾块图用 1000 个元素和 8 个逻辑 Block 演示边界计算。
+
+流同步图用任务条说明依赖关系。[真机日志](../../../lab/hello_world/report/npu-build-hello-world-analysis.md#21-手动执行)记录了 Host 发射调用返回和同步成功，没有记录 Device 完成的时刻。该图按本例重绘，构图参考 `cuda_streams.png` 的任务轨道与箭头。参考图的作者、原始链接和许可尚未核实，仓库未收录原图。
+
+`02` 组的计算资源和存储路径图分别限定在图中标明的架构范围内。分块、缓冲容量和 Roofline 图使用示例参数，图中的带宽与算力假设不能当作设备规格或实测吞吐量。
+
+## 架构与模型资料
+
+- [昇腾官方基本架构，CANN 商用版 8.0.RC3](https://www.hiascend.com/doc_center/source/zh/canncommercial/80RC3/developmentguide/opdevg/Ascendcopdevg/atlas_ascendc_10_0008.html)说明耦合架构与分离架构的区别。
+- [昇腾产品形态说明，60rc1 文档路径](https://www.hiascend.com/doc_center/source/zh/mindcluster/60rc1/description/productform/昇腾产品形态说明.pdf)给出 Host CPU 通过 PCIe 连接昇腾 Device 的系统形态。
+- [Ascend C 异构系统](https://asc.gitcode.com/guide/programming_guide/programming_model/heterogeneous_system.html)说明两侧的内存空间、数据复制和 Kernel 下发。2026-11-15 查阅的开发预览页标示分支 `master`、提交 `b31f8bdaed16`，构建于 2026-11-12，包含未提交修改。
+- [NPU 架构版本 2201](https://asc.gitcode.com/guide/programming_guide/advanced_programming/hardware_implementation/architecture_spec/npu_arch_2201.html)用于核对 AIC／AIV、GM 交接及存储说明。在线文档未固定版本，实际容量与通路需按目标设备核对。
+- [NVIDIA A100 架构白皮书](https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf) V1.0 第 20—23 页用于对照 A100 的 SM 与 Tensor Core 组织方式。
+- [Ampere 调优指南](https://docs.nvidia.com/cuda/ampere-tuning-guide/index.html)用于核对 Tensor Core 与异步复制能力，在线文档未固定版本。
+- [Roofline 原始技术报告](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html)与 [Berkeley Lab 模型说明](https://amcr.lbl.gov/departments/computer-science-department/ppan/roofline-performance-model/)介绍计算强度与性能上限之间的关系。图中两条计算屋顶和分块流量公式用于示例推导。
 
 # 主要规范
 
@@ -45,10 +61,10 @@ text(ax, x, y, "hello_world.cpp.o", 31, role="code")
 
 # 生成流程
 
-1. 在 plans 明确图示要回答的问题、正文位置、证据和来源边界，再确定图号与脚本。
+1. 确定图示要回答的问题，核对数据、适用条件与资料来源。
 2. 在 src 编写或修改绘图代码，使用固定依赖与明确字体，不以图片生成结果替代实验数据。
-3. 重新生成 PNG／SVG，逐张检查文字、图形和技术语义，更新规划中的文件入口与状态。
-4. 核对正文引用、图注和手机预览。代码只检查文字是否超出画布，不能替代遮挡检查、技术审核和来源审核。平台适配可另做分页图卡，不能为缩小版面删去关键单位、证据和限制，也不把内部导出尺寸当作平台上传要求。
+3. 重新生成 PNG／SVG，逐张检查文字、图形和技术语义，核对文件名和引用路径。
+4. 生成脚本会检查文字是否超出画布。缩放后还需检查遮挡、标注和单位是否清晰。
 
 在仓库根目录准备 Python 环境并安装[固定依赖](requirements.txt)：
 
@@ -67,7 +83,7 @@ Linux／WSL 将解释器路径换为 .local/figures-venv/bin/python。生成入�
 
 # 字体与来源
 
-方案 A 是新图的默认排版。第 01 篇六张图已采用这套规范。字体目录默认为 `.local/figure-fonts/`，可通过 `FIGURE_FONT_DIR` 指向包含下列六个文件的目录。主题会检查文件是否齐全，缺失时列出文件名并停止生成。
+`01` 组六张图使用下列字体。字体目录默认为 `.local/figure-fonts/`，可通过 `FIGURE_FONT_DIR` 指向包含下列六个文件的目录。主题会检查文件是否齐全，缺失时列出文件名并停止生成。
 
 | 字体来源 | 本地文件 |
 | --- | --- |
@@ -83,8 +99,6 @@ python -m fontTools.varLib.instancer docs/assets/brand/digital-banner/fonts/Inte
 python -m fontTools.varLib.instancer docs/assets/brand/digital-banner/fonts/Inter.ttf opsz=14 wght=700 --update-name-table -o .local/figure-fonts/Inter-700.ttf
 ```
 
-第 02 篇的现有脚本通过 `canvas(..., legacy=True)` 保留旧版排版。全量生成时还需准备旧版字体。可分别用 `FIGURE_TITLE_CHINESE_FONT`、`FIGURE_CHINESE_FONT`、`FIGURE_ENGLISH_FONT` 指定华文中宋、微软雅黑和原英文等宽字体的文件路径。
+`02` 组的绘图脚本通过 `canvas(..., legacy=True)` 保留旧版排版。全量生成时还需准备旧版字体。可分别用 `FIGURE_TITLE_CHINESE_FONT`、`FIGURE_CHINESE_FONT`、`FIGURE_ENGLISH_FONT` 指定华文中宋、微软雅黑和原英文等宽字体的文件路径。
 
 仅使用有权使用的字体。新下载的字体与生成的静态字重保留在本地。SVG 将文字导出为路径，修改文字需回到源码。
-
-每篇规划保留作者／上游、原始链接与固定版本、适用授权、改绘内容、原数据或计算过程、生成命令、引用篇章及实际生成环境。源代码、PNG 与 SVG 一并版本管理；绘图不改写 lab 中的原始实验数据。旧图的对照、来源和历史记录随所属篇章归档，不在本页重复维护；保留记录不代表许可或技术审核已经通过。来源不明、未授权或含私人信息的素材先留本地，不进入公开图包；不自行选择许可证或扩大上游授权。
