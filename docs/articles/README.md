@@ -1,6 +1,6 @@
 # AI Kernel 101：从 Hello World 到 FlashAttention
 
-[序言](../preface.md)写了我为什么从一句 Hello World 重新开始学习算子开发，以及一次向量加法怎样引出存储、搬运和同步的问题。
+[序言](preface.md)写了我为什么从一句 Hello World 重新开始学习算子开发，以及一次向量加法怎样引出存储、搬运和同步的问题。
 
 ## 配套实验
 
